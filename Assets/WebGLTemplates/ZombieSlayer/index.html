@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Zombie Slayer">
+    <title>{{{ PRODUCT_NAME }}} — Bắn Zombie Sinh Tồn</title>
+    <meta name="description" content="Chiến đấu sinh tồn giữa đại dịch xác sống! Chọn kỹ năng, nâng cấp vũ khí, hạ gục Boss và đua Top bảng xếp hạng — chơi ngay trên trình duyệt, không cần cài đặt.">
+    <meta name="theme-color" content="#0b0f14">
+    <link rel="canonical" href="https://d2w4ndgmfgugaz.cloudfront.net/">
+    <link rel="manifest" href="TemplateData/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="TemplateData/soldier_avatar.png">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Zombie Slayer">
+    <meta property="og:locale" content="vi_VN">
+    <meta property="og:url" content="https://d2w4ndgmfgugaz.cloudfront.net/">
+    <meta property="og:title" content="Zombie Slayer — Game Bắn Zombie Sinh Tồn Trực Tuyến">
+    <meta property="og:description" content="Chiến đấu sinh tồn giữa đại dịch xác sống! Chọn kỹ năng, nâng cấp vũ khí, hạ gục Boss và đua Top bảng xếp hạng — chơi ngay trên trình duyệt, không cần cài đặt.">
+    <meta property="og:image" content="https://d2w4ndgmfgugaz.cloudfront.net/TemplateData/og-preview.jpg">
+    <meta property="og:image:secure_url" content="https://d2w4ndgmfgugaz.cloudfront.net/TemplateData/og-preview.jpg">
+    <meta property="og:image:type" content="image/jpeg">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="Zombie Slayer — Game bắn zombie sinh tồn trực tuyến">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Zombie Slayer — Game Bắn Zombie Sinh Tồn Trực Tuyến">
+    <meta name="twitter:description" content="Chiến đấu sinh tồn giữa đại dịch xác sống! Chọn kỹ năng, nâng cấp vũ khí, hạ gục Boss và đua Top bảng xếp hạng — chơi ngay trên trình duyệt, không cần cài đặt.">
+    <meta name="twitter:image" content="https://d2w4ndgmfgugaz.cloudfront.net/TemplateData/og-preview.jpg">
+    <link rel="icon" type="image/png" href="TemplateData/soldier_avatar.png">
+    <link rel="stylesheet" href="TemplateData/style.css">
+  </head>
+  <body>
+    <div class="zs-backdrop"></div>
+    <div class="zs-vignette"></div>
+
+    <div class="zs-page">
+      <header class="zs-header">
+        <div class="zs-brand">
+          <img class="zs-avatar" src="TemplateData/soldier_avatar.png" alt="{{{ PRODUCT_NAME }}}">
+          <div class="zs-title-wrap">
+            <span class="zs-title">ZOMBIE SLAYER</span>
+            <span class="zs-subtitle"><span class="zs-live-dot"></span> SINH TỒN &bull; TRỰC TUYẾN</span>
+          </div>
+        </div>
+
+        <div id="event-ticker" class="zs-ticker"></div>
+
+        <button id="fullscreen-btn" class="zs-fs-btn" type="button" title="Chơi toàn màn hình">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+          </svg>
+          TOÀN MÀN HÌNH
+        </button>
+      </header>
+
+      <main class="zs-stage-wrap">
+        <div id="unity-container">
+          <canvas id="unity-canvas" width="1280" height="720" tabindex="-1"></canvas>
+
+          <div id="unity-loading-bar">
+            <img class="zs-load-logo" src="TemplateData/logo.png" alt="{{{ PRODUCT_NAME }}} Logo">
+            <div class="zs-progress-wrap">
+              <div id="unity-progress-bar-empty">
+                <div id="unity-progress-bar-full"></div>
+              </div>
+              <div class="zs-load-meta">
+                <span id="loading-status">Đang tải chiến trường...</span>
+                <span id="loading-percent">0%</span>
+              </div>
+            </div>
+            <div id="loading-tip" class="zs-load-tip">Mẹo: Dùng phím Q / E hoặc 1-2-3 để đổi vũ khí nhanh trong trận!</div>
+          </div>
+
+          <div id="unity-warning"></div>
+        </div>
+      </main>
+
+      <footer class="zs-footer">
+        <div class="zs-controls">
+          <span class="zs-ctrl"><kbd>WASD</kbd> Di chuyển</span>
+          <span class="zs-ctrl"><kbd>LMB</kbd>/<kbd>J</kbd> Bắn</span>
+          <span class="zs-ctrl"><kbd>Q</kbd>/<kbd>1-3</kbd> Đổi súng</span>
+          <span class="zs-ctrl"><kbd>U</kbd>/<kbd>Shift</kbd> Lướt</span>
+          <span class="zs-ctrl"><kbd>RMB</kbd>/<kbd>I</kbd> Lựu đạn</span>
+          <span class="zs-ctrl"><kbd>R</kbd> Nạp đạn</span>
+          <span class="zs-ctrl"><kbd>Esc</kbd> Cài đặt</span>
+        </div>
+        <div class="zs-badges">
+          <span class="zs-badge">Lưu Tiến Độ</span>
+          <span class="zs-badge">Đua Top Tuần</span>
+          <span class="zs-badge">9 Chuyên Môn</span>
+          <span class="zs-badge">3 Vũ Khí Nâng Cấp</span>
+        </div>
+      </footer>
+    </div>
+
+    <div id="zs-mobile-gate" class="zs-mobile-gate" aria-hidden="true">
+      <div class="zs-mobile-gate-card">
+        <img class="zs-mobile-gate-logo" src="TemplateData/logo.png" alt="Zombie Slayer">
+        <svg class="zs-rotate-icon" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="20" y="10" width="24" height="44" rx="4"/>
+          <circle cx="32" cy="47" r="1.8" fill="currentColor"/>
+          <path d="M12 34c-2-10 4-20 14-23"/>
+          <path d="M8 29l4 5 5-4"/>
+        </svg>
+        <div id="zs-mobile-gate-title" class="zs-mobile-gate-title">CHƠI NGANG &amp; TOÀN MÀN HÌNH</div>
+        <div id="zs-mobile-gate-desc" class="zs-mobile-gate-desc">Chạm nút bên dưới để tự động xoay ngang và bật toàn màn hình cho trải nghiệm chiến đấu tốt nhất.</div>
+        <button id="zs-mobile-enter-btn" class="zs-mobile-enter-btn" type="button">
+          CHẠM ĐỂ XOAY NGANG &amp; TOÀN MÀN HÌNH
+        </button>
+        <div id="zs-mobile-gate-note" class="zs-mobile-gate-note">Game vẫn đang được tải ngầm bên dưới. Trên iPhone/iPad, bạn chỉ cần xoay ngang điện thoại hoặc thêm vào Màn hình chính để chơi full màn hình.</div>
+      </div>
+    </div>
+
+    <button id="zs-mobile-fs-fab" class="zs-mobile-fs-fab" type="button" aria-label="Bật toàn màn hình">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+      </svg>
+      Toàn màn hình
+    </button>
+
+    <script>
+      // Fix Unity 6 WebGL mobile keyboard crash on <input type="email"> / <input type="number">
+      // HTML5 forbids setSelectionRange/selectionStart on type="email", so map to type="text" + inputMode
+      // while keeping the email/numeric mobile soft keyboards and full cursor selection support.
+      (function () {
+        try {
+          var typeDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "type");
+          if (typeDesc && typeDesc.configurable && typeof typeDesc.set === "function") {
+            Object.defineProperty(HTMLInputElement.prototype, "type", {
+              configurable: true,
+              enumerable: typeDesc.enumerable,
+              get: function () {
+                return typeDesc.get.call(this);
+              },
+              set: function (value) {
+                var normalized = String(value || "").toLowerCase();
+                if (normalized === "email") {
+                  typeDesc.set.call(this, "text");
+                  this.setAttribute("inputmode", "email");
+                  this.setAttribute("autocapitalize", "none");
+                  this.setAttribute("autocorrect", "off");
+                  return;
+                }
+                if (normalized === "number") {
+                  typeDesc.set.call(this, "text");
+                  this.setAttribute("inputmode", "numeric");
+                  return;
+                }
+                this.removeAttribute("inputmode");
+                typeDesc.set.call(this, value);
+              }
+            });
+          }
+        } catch (e) {}
+
+        try {
+          var origSetSelectionRange = HTMLInputElement.prototype.setSelectionRange;
+          if (typeof origSetSelectionRange === "function") {
+            HTMLInputElement.prototype.setSelectionRange = function (start, end, direction) {
+              try {
+                return origSetSelectionRange.call(this, start, end, direction);
+              } catch (err) {
+                if (err && err.name === "InvalidStateError") {
+                  return;
+                }
+                throw err;
+              }
+            };
+          }
+        } catch (e) {}
+      })();
+
+      // Handle OAuth 2.0 PKCE callback (popup first, full-page redirect fallback)
+      window.__zsPendingOAuth = "";
+      window.__zsUnityInstance = null;
+      window.__zsIsOAuthPopup = false;
+      (function () {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var code = params.get("code");
+          var state = params.get("state");
+          var oauthErr = params.get("error");
+          if (code || oauthErr) {
+            if (window.opener && !window.opener.closed) {
+              window.__zsIsOAuthPopup = true;
+              window.opener.postMessage({
+                type: "ZS_GOOGLE_OAUTH_CALLBACK",
+                code: code || "",
+                state: state || "",
+                error: oauthErr || ""
+              }, window.location.origin);
+              var page = document.querySelector(".zs-page");
+              if (page) {
+                page.innerHTML = "<div style='display:flex;align-items:center;justify-content:center;height:100vh;color:#fde68a;font-family:sans-serif;font-size:18px;font-weight:700;'>Đang hoàn tất đăng nhập...</div>";
+              }
+              window.close();
+              return;
+            }
+            if (code && state) {
+              var expectedState = sessionStorage.getItem("zs_oauth_state");
+              var verifier = sessionStorage.getItem("zs_oauth_verifier") || "";
+              var redirectUri = sessionStorage.getItem("zs_oauth_redirect_uri") || (window.location.origin + window.location.pathname);
+              sessionStorage.removeItem("zs_oauth_state");
+              sessionStorage.removeItem("zs_oauth_verifier");
+              sessionStorage.removeItem("zs_oauth_redirect_uri");
+              if (expectedState && state === expectedState && verifier) {
+                window.__zsPendingOAuth = JSON.stringify({
+                  code: code,
+                  codeVerifier: verifier,
+                  redirectUri: redirectUri
+                });
+              }
+            }
+            window.history.replaceState({}, document.title, window.location.pathname);
+          }
+        } catch (e) {
+          console.warn("OAuth callback check skipped:", e);
+        }
+      })();
+
+      window.__zsOpenGooglePopup = function (targetGoName, authUrl, state, verifier, redirectUri) {
+        var width = 500;
+        var height = 650;
+        var left = Math.max(0, Math.round((window.screen.width - width) / 2));
+        var top = Math.max(0, Math.round((window.screen.height - height) / 2));
+        var features = "width=" + width + ",height=" + height + ",left=" + left + ",top=" + top + ",scrollbars=yes,resizable=yes,toolbar=no,menubar=no,location=yes,status=no";
+        var popup = null;
+        try {
+          popup = window.open(authUrl, "zs_google_login", features);
+        } catch (e) {
+          popup = null;
+        }
+
+        if (!popup || popup.closed || typeof popup.closed === "undefined") {
+          try {
+            sessionStorage.setItem("zs_oauth_state", state);
+            sessionStorage.setItem("zs_oauth_verifier", verifier);
+            sessionStorage.setItem("zs_oauth_redirect_uri", redirectUri);
+          } catch (e) {}
+          window.location.assign(authUrl);
+          return;
+        }
+
+        var finished = false;
+        var watcher = null;
+        function cleanup() {
+          window.removeEventListener("message", onMessage);
+          if (watcher) {
+            clearInterval(watcher);
+            watcher = null;
+          }
+        }
+        function sendToUnity(method, arg) {
+          if (window.__zsUnityInstance) {
+            window.__zsUnityInstance.SendMessage(targetGoName, method, arg);
+          }
+        }
+        function onMessage(ev) {
+          if (finished) return;
+          if (ev.origin !== window.location.origin) return;
+          if (!ev.data || ev.data.type !== "ZS_GOOGLE_OAUTH_CALLBACK") return;
+          finished = true;
+          cleanup();
+          try { popup.close(); } catch (e) {}
+
+          if (ev.data.error || !ev.data.code || ev.data.state !== state) {
+            sendToUnity("OnWebGLGoogleOAuthCancelled", ev.data.error || "state_mismatch");
+            return;
+          }
+          sendToUnity("OnWebGLGoogleOAuthResult", JSON.stringify({
+            code: ev.data.code,
+            codeVerifier: verifier,
+            redirectUri: redirectUri
+          }));
+        }
+
+        window.addEventListener("message", onMessage);
+        watcher = setInterval(function () {
+          if (finished) {
+            cleanup();
+            return;
+          }
+          if (popup.closed) {
+            finished = true;
+            cleanup();
+            sendToUnity("OnWebGLGoogleOAuthCancelled", "closed");
+          }
+        }, 400);
+      };
+
+      window.__zsSilentCognitoLogout = function (logoutUrl) {
+        try {
+          var iframe = document.createElement("iframe");
+          iframe.style.width = "1px";
+          iframe.style.height = "1px";
+          iframe.style.opacity = "0";
+          iframe.style.position = "fixed";
+          iframe.style.pointerEvents = "none";
+          iframe.src = logoutUrl;
+          document.body.appendChild(iframe);
+          setTimeout(function () {
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          }, 3000);
+        } catch (e) {
+          console.warn("Silent logout skipped:", e);
+        }
+      };
+
+      var canvas = document.querySelector("#unity-canvas");
+      var loadingBar = document.querySelector("#unity-loading-bar");
+      var progressFill = document.querySelector("#unity-progress-bar-full");
+      var progressPercent = document.querySelector("#loading-percent");
+      var loadingStatus = document.querySelector("#loading-status");
+      var loadingTip = document.querySelector("#loading-tip");
+      var fullscreenBtn = document.querySelector("#fullscreen-btn");
+
+      var tips = [
+        "Mẹo: Dùng phím Q / E hoặc 1-2-3 để đổi vũ khí nhanh trong trận!",
+        "Mẹo: Chuột phải hoặc phím I để ném lựu đạn dọn bầy zombie đông!",
+        "Mẹo: Điểm danh mỗi ngày đủ chuỗi 7 ngày để nhận +1,000 Vàng!",
+        "Mẹo: Nâng cấp Chuyên Môn và Vũ Khí trong Cửa Hàng để leo Top tuần!",
+        "Mẹo: Nhấn Shift hoặc U để lướt thoát khỏi vòng vây Boss!"
+      ];
+      var tipIndex = 0;
+      var tipTimer = setInterval(function () {
+        tipIndex = (tipIndex + 1) % tips.length;
+        if (loadingTip) loadingTip.textContent = tips[tipIndex];
+      }, 4000);
+
+      fetch("https://dvye6y3rdjtas.cloudfront.net/game-config.json")
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (cfg) {
+          var ticker = document.querySelector("#event-ticker");
+          if (ticker && cfg && cfg.eventBannerText) {
+            ticker.textContent = cfg.eventBannerText;
+            ticker.classList.add("visible");
+          }
+        })
+        .catch(function () {});
+
+      function unityShowBanner(msg, type) {
+        var warningBanner = document.querySelector("#unity-warning");
+        function updateBannerVisibility() {
+          warningBanner.style.display = warningBanner.children.length ? "flex" : "none";
+        }
+        var div = document.createElement("div");
+        div.innerHTML = msg;
+        div.style.padding = "8px 14px";
+        div.style.borderRadius = "8px";
+        div.style.fontSize = "13px";
+        div.style.fontWeight = "600";
+        div.style.boxShadow = "0 6px 18px rgba(0,0,0,0.6)";
+        if (type === "error") {
+          div.style.background = "rgba(180, 35, 35, 0.95)";
+          div.style.color = "#fff";
+        } else if (type === "warning") {
+          div.style.background = "rgba(180, 120, 10, 0.95)";
+          div.style.color = "#fff";
+          setTimeout(function () {
+            if (div.parentNode === warningBanner) warningBanner.removeChild(div);
+            updateBannerVisibility();
+          }, 5000);
+        } else {
+          div.style.background = "rgba(15, 23, 42, 0.92)";
+          div.style.color = "#fde68a";
+          setTimeout(function () {
+            if (div.parentNode === warningBanner) warningBanner.removeChild(div);
+            updateBannerVisibility();
+          }, 5000);
+        }
+        warningBanner.appendChild(div);
+        updateBannerVisibility();
+      }
+
+      var buildUrl = "Build";
+      var loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
+      var config = {
+        arguments: [],
+        dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
+        frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
+        codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+        streamingAssetsUrl: "StreamingAssets",
+        companyName: "{{{ COMPANY_NAME }}}",
+        productName: "{{{ PRODUCT_NAME }}}",
+        productVersion: "{{{ PRODUCT_VERSION }}}",
+        showBanner: unityShowBanner
+      };
+
+      var isMobileDevice = /Android|iPhone|iPad|iPod|Mobile|Opera Mini|IEMobile/i.test(navigator.userAgent) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      var mobileGate = document.querySelector("#zs-mobile-gate");
+      var mobileGateTitle = document.querySelector("#zs-mobile-gate-title");
+      var mobileGateDesc = document.querySelector("#zs-mobile-gate-desc");
+      var mobileEnterBtn = document.querySelector("#zs-mobile-enter-btn");
+      var mobileFsFab = document.querySelector("#zs-mobile-fs-fab");
+      var mobileStarted = false;
+
+      function getFullscreenElement() {
+        return document.fullscreenElement || document.webkitFullscreenElement || document.msFullscreenElement || null;
+      }
+
+      function supportsFullscreenApi() {
+        var el = document.documentElement;
+        return !!(el.requestFullscreen || el.webkitRequestFullscreen || el.msRequestFullscreen);
+      }
+
+      function isPortraitViewport() {
+        return window.innerHeight > window.innerWidth;
+      }
+
+      function syncMobileOrientationUI() {
+        if (!isMobileDevice || window.__zsIsOAuthPopup) return;
+        var portrait = isPortraitViewport();
+        var isFs = !!getFullscreenElement();
+        var canFs = supportsFullscreenApi();
+
+        if (!mobileStarted) {
+          if (mobileGate) {
+            mobileGate.classList.add("visible");
+            mobileGate.setAttribute("aria-hidden", "false");
+          }
+          if (mobileGateTitle) mobileGateTitle.textContent = "CHƠI NGANG & TOÀN MÀN HÌNH";
+          if (mobileGateDesc) mobileGateDesc.textContent = "Chạm nút bên dưới để tự động xoay ngang và bật toàn màn hình cho trải nghiệm chiến đấu tốt nhất.";
+          if (mobileEnterBtn) mobileEnterBtn.style.display = "inline-flex";
+          if (mobileFsFab) mobileFsFab.classList.remove("visible");
+          return;
+        }
+
+        if (portrait) {
+          if (mobileGate) {
+            mobileGate.classList.add("visible");
+            mobileGate.setAttribute("aria-hidden", "false");
+          }
+          if (mobileGateTitle) mobileGateTitle.textContent = "HÃY XOAY NGANG ĐIỆN THOẠI";
+          if (mobileGateDesc) mobileGateDesc.textContent = "Xoay ngang màn hình để hiển thị trọn vẹn chiến trường và các nút điều khiển.";
+          if (mobileEnterBtn) mobileEnterBtn.style.display = canFs ? "inline-flex" : "none";
+          if (mobileFsFab) mobileFsFab.classList.remove("visible");
+        } else {
+          if (mobileGate) {
+            mobileGate.classList.remove("visible");
+            mobileGate.setAttribute("aria-hidden", "true");
+          }
+          if (mobileFsFab) {
+            if (!isFs && canFs) mobileFsFab.classList.add("visible");
+            else mobileFsFab.classList.remove("visible");
+          }
+        }
+      }
+
+      function tryLockLandscape() {
+        try {
+          if (screen.orientation && typeof screen.orientation.lock === "function") {
+            screen.orientation.lock("landscape").catch(function () {
+              screen.orientation.lock("landscape-primary").catch(function () {});
+            });
+          }
+        } catch (e) {}
+      }
+
+      function enterMobileLandscapeFullscreen() {
+        mobileStarted = true;
+        var el = document.documentElement;
+        var fsPromise = null;
+        try {
+          if (el.requestFullscreen) {
+            fsPromise = el.requestFullscreen({ navigationUI: "hide" });
+          } else if (el.webkitRequestFullscreen) {
+            fsPromise = el.webkitRequestFullscreen();
+          } else if (el.msRequestFullscreen) {
+            fsPromise = el.msRequestFullscreen();
+          } else if (window.__zsUnityInstance) {
+            window.__zsUnityInstance.SetFullscreen(1);
+          }
+        } catch (e) {
+          if (window.__zsUnityInstance) {
+            try { window.__zsUnityInstance.SetFullscreen(1); } catch (_) {}
+          }
+        }
+
+        if (fsPromise && typeof fsPromise.then === "function") {
+          fsPromise.then(function () {
+            tryLockLandscape();
+            syncMobileOrientationUI();
+          }).catch(function () {
+            tryLockLandscape();
+            syncMobileOrientationUI();
+          });
+        } else {
+          tryLockLandscape();
+        }
+
+        syncMobileOrientationUI();
+        setTimeout(function () {
+          tryLockLandscape();
+          syncMobileOrientationUI();
+        }, 250);
+      }
+
+      if (isMobileDevice && !window.__zsIsOAuthPopup) {
+        document.documentElement.classList.add("unity-mobile-root");
+        document.body.classList.add("unity-mobile");
+        config.devicePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+
+        if (canvas) {
+          canvas.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
+        }
+        if (mobileEnterBtn) {
+          mobileEnterBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            enterMobileLandscapeFullscreen();
+          });
+        }
+        if (mobileGate) {
+          mobileGate.addEventListener("click", function () {
+            enterMobileLandscapeFullscreen();
+          });
+        }
+        if (mobileFsFab) {
+          mobileFsFab.addEventListener("click", function () {
+            enterMobileLandscapeFullscreen();
+          });
+        }
+
+        window.addEventListener("resize", syncMobileOrientationUI);
+        window.addEventListener("orientationchange", function () {
+          setTimeout(syncMobileOrientationUI, 150);
+        });
+        document.addEventListener("fullscreenchange", syncMobileOrientationUI);
+        document.addEventListener("webkitfullscreenchange", syncMobileOrientationUI);
+
+        syncMobileOrientationUI();
+      }
+
+      if (!window.__zsIsOAuthPopup) {
+        var script = document.createElement("script");
+        script.src = loaderUrl;
+        script.onload = function () {
+          createUnityInstance(canvas, config, function (progress) {
+            var pct = Math.min(100, Math.round(progress * 100));
+            progressFill.style.width = pct + "%";
+            progressPercent.textContent = pct + "%";
+            if (pct >= 90) loadingStatus.textContent = "Đang bước vào chiến trường...";
+            else if (pct >= 50) loadingStatus.textContent = "Đang nạp bản đồ & âm thanh...";
+          }).then(function (unityInstance) {
+            window.__zsUnityInstance = unityInstance;
+            clearInterval(tipTimer);
+            loadingBar.classList.add("fade-out");
+            setTimeout(function () { loadingBar.style.display = "none"; }, 480);
+            fullscreenBtn.onclick = function () {
+              unityInstance.SetFullscreen(1);
+            };
+          }).catch(function (message) {
+            clearInterval(tipTimer);
+            loadingStatus.textContent = "Tải game thất bại!";
+            unityShowBanner(String(message), "error");
+          });
+        };
+        document.body.appendChild(script);
+      }
+    </script>
+  </body>
+</html>

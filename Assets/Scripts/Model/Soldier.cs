@@ -30,6 +30,7 @@ public class Soldier : Character
     [SerializeField] private float  hitFlashDuration = 0.15f;  // Tổng thời gian hiệu ứng (giây)
 
     private SpriteRenderer[] spriteRenderers;  // Tất cả renderer trên người & vũ khí
+    private Color[]          originalColors;   // Màu gốc của từng SpriteRenderer (giữ màu skin khi hit flash)
     private Coroutine        hitFlashCoroutine; // Theo dõi để hủy khi bị đánh liên tiếp
 
     private bool isDead = false;  // Khóa mọi hành động sau khi chết
@@ -45,12 +46,14 @@ public class Soldier : Character
     private Gun currentGun;         // Instance súng đang dùng
     private int currentWeaponIndex = 0;
     private Vector2 pendingFireDirection;                   // Hướng bắn đã tính, dùng cho Animation Event
+    private bool isAttackPending = false;
 
     // ──── Boom System ────
     [Header("Boom System")]
     [SerializeField] private GameObject boomPrefab;         // Prefab lựu đạn
     [SerializeField] private Transform  throwPoint;         // Điểm xuất phát khi ném
     [SerializeField] private float      boomCooldown = 10f; // Thời gian hồi chiêu của Boom
+    [SerializeField] private float      maxBoomThrowDistance = 12f; // Khoảng cách ném tối đa khi dùng chuột
     [SerializeField] private AudioClip  boomSound;          // Tiếng ném boom
 
     private float boomCooldownTimer = 0f;
@@ -116,11 +119,107 @@ public class Soldier : Character
         
         hp = maxHp; // Khởi tạo máu hiện tại bằng máu tối đa
         fireSpeed = 1f; // Tốc độ bắn cơ bản ban đầu là 1x (có thể thay đổi trong game)
+
+        // Áp dụng nội tại (passive) theo nhân vật đã chọn trong Cửa hàng
+        ApplySelectedCharacterPassive();
+    }
+
+    private void ApplySelectedCharacterPassive()
+    {
+        int charIndex = DataGame.Instance != null ? DataGame.Instance.SelectedCharacterIndex : 0;
+        switch (charIndex)
+        {
+            case 1: // Cung Thủ (Archer)
+                fireSpeed *= 1.15f;
+                break;
+            case 2: // Nguyên Thủy (Caveman)
+                defend *= 1.25f;
+                baseDefend = defend;
+                break;
+            case 3: // Chú Hề (Clown)
+                maxHp *= 1.10f;
+                hp = maxHp;
+                attack *= 1.10f;
+                speed *= 1.10f;
+                defend *= 1.10f;
+                baseMaxHp = maxHp;
+                baseAttack = attack;
+                baseSpeed = speed;
+                baseDefend = defend;
+                break;
+            case 4: // Tu Sĩ (Monk)
+                hpRegenPercentPerSecond += 0.01f;
+                break;
+            case 5: // Ninja
+                speed *= 1.15f;
+                baseSpeed = speed;
+                break;
+            case 6: // Hải Tặc (Pirate)
+                bonusExpMultiplier *= 1.20f;
+                break;
+            case 7: // Đấu Sĩ (Warrior)
+                maxHp *= 1.20f;
+                hp = maxHp;
+                baseMaxHp = maxHp;
+                break;
+            case 8: // Pháp Sư (Wizard)
+                attack *= 1.15f;
+                baseAttack = attack;
+                break;
+        }
+    }
+
+    private void ApplySelectedCharacterSkin()
+    {
+        int charIndex = DataGame.Instance != null ? DataGame.Instance.SelectedCharacterIndex : 0;
+        if (charIndex <= 0) return;
+
+        // Giữ nguyên đầu Mohawk Soldier gốc của Player.prefab; chỉ phủ sắc thái màu chiến thuật lên giáp/tay/chân theo chuyên môn đã trang bị
+        Color accent = GetCharacterAccentColor(charIndex);
+        SpriteRenderer[] bodySrs = GetComponentsInChildren<SpriteRenderer>(true);
+        foreach (var sr in bodySrs)
+        {
+            if (sr == null) continue;
+            if (sr.gameObject.name == "Body" || sr.gameObject.name.Contains("arm") || sr.gameObject.name.Contains("leg"))
+            {
+                sr.color = Color.Lerp(sr.color, accent, 0.30f);
+            }
+        }
+    }
+
+    private static Color GetCharacterAccentColor(int index)
+    {
+        switch (index)
+        {
+            case 1: return new Color(0.35f, 0.85f, 0.45f, 1f); // Archer - Emerald
+            case 2: return new Color(0.75f, 0.52f, 0.28f, 1f); // Caveman - Bronze
+            case 3: return new Color(0.95f, 0.38f, 0.45f, 1f); // Clown - Crimson
+            case 4: return new Color(0.98f, 0.78f, 0.28f, 1f); // Monk - Gold
+            case 5: return new Color(0.28f, 0.32f, 0.42f, 1f); // Ninja - Slate
+            case 6: return new Color(0.30f, 0.62f, 0.90f, 1f); // Pirate - Sea Blue
+            case 7: return new Color(0.88f, 0.42f, 0.24f, 1f); // Warrior - Copper
+            case 8: return new Color(0.62f, 0.38f, 0.96f, 1f); // Wizard - Violet
+            default: return Color.white;
+        }
+    }
+
+    private void CacheSpriteRenderers()
+    {
+        spriteRenderers = GetComponentsInChildren<SpriteRenderer>();
+        if (spriteRenderers != null)
+        {
+            originalColors = new Color[spriteRenderers.Length];
+            for (int i = 0; i < spriteRenderers.Length; i++)
+            {
+                originalColors[i] = spriteRenderers[i] != null ? spriteRenderers[i].color : Color.white;
+            }
+        }
     }
 
     protected override void Awake()
     {
         base.Awake();
+        ApplySelectedCharacterSkin();
         EquipWeapon(currentWeaponIndex);
         boomCooldownTimer = 0f; // Sẵn sàng ném ngay từ đầu
         dashCooldownTimer = 0f; // Sẵn sàng lướt
@@ -130,7 +229,7 @@ public class Soldier : Character
         soldierAnimator?.Init(idleSkinIndex);
 
         // Thu thập tất cả SpriteRenderer trên người + vũ khí (dùng cho hit flash)
-        spriteRenderers = GetComponentsInChildren<SpriteRenderer>();
+        CacheSpriteRenderers();
 
         // Cập nhật UI kinh nghiệm ban đầu
         if (PlayerUIManager.Instance != null)
@@ -175,7 +274,7 @@ public class Soldier : Character
         }
 
         // Cập nhật animation mỗi frame
-        soldierAnimator?.UpdateState(rb.velocity, isDashing, idleSkinIndex);
+        soldierAnimator?.UpdateState(rb.linearVelocity, isDashing, idleSkinIndex);
     }
     
     public void AddExp(int amount)
@@ -307,7 +406,7 @@ public class Soldier : Character
         }
     }
 
-    /// <summary>Lerp tất cả SpriteRenderer sang đỏ rồi trả về trắng.</summary>
+    /// <summary>Lerp tất cả SpriteRenderer sang đỏ rồi trả về màu gốc.</summary>
     private IEnumerator HitFlashRoutine()
     {
         if (spriteRenderers == null || spriteRenderers.Length == 0) yield break;
@@ -319,23 +418,35 @@ public class Soldier : Character
         while (t < 1f)
         {
             t += Time.deltaTime / half;
-            Color c = Color.Lerp(Color.white, hitFlashColor, t);
-            foreach (var sr in spriteRenderers) if (sr != null) sr.color = c;
+            for (int i = 0; i < spriteRenderers.Length; i++)
+            {
+                if (spriteRenderers[i] == null) continue;
+                Color baseCol = (originalColors != null && i < originalColors.Length) ? originalColors[i] : Color.white;
+                spriteRenderers[i].color = Color.Lerp(baseCol, hitFlashColor, t);
+            }
             yield return null;
         }
 
-        // Fade trở lại trắng
+        // Fade trở lại màu gốc
         t = 0f;
         while (t < 1f)
         {
             t += Time.deltaTime / half;
-            Color c = Color.Lerp(hitFlashColor, Color.white, t);
-            foreach (var sr in spriteRenderers) if (sr != null) sr.color = c;
+            for (int i = 0; i < spriteRenderers.Length; i++)
+            {
+                if (spriteRenderers[i] == null) continue;
+                Color baseCol = (originalColors != null && i < originalColors.Length) ? originalColors[i] : Color.white;
+                spriteRenderers[i].color = Color.Lerp(hitFlashColor, baseCol, t);
+            }
             yield return null;
         }
 
-        // Đảm bảo reset chính xác về trắng
-        foreach (var sr in spriteRenderers) if (sr != null) sr.color = Color.white;
+        // Đảm bảo reset chính xác về màu gốc
+        for (int i = 0; i < spriteRenderers.Length; i++)
+        {
+            if (spriteRenderers[i] == null) continue;
+            spriteRenderers[i].color = (originalColors != null && i < originalColors.Length) ? originalColors[i] : Color.white;
+        }
         hitFlashCoroutine = null;
     }
     /// <summary>
@@ -349,9 +460,12 @@ public class Soldier : Character
             return;
         }
 
-        // Destroy súng đang đeo (nếu có)
+        isAttackPending = false;
+
+        // Destroy súng đang đeo (nếu có) — detach trước để tránh GetComponentsInChildren nhặt nhầm
         if (currentGun != null)
         {
+            currentGun.transform.SetParent(null);
             Destroy(currentGun.gameObject);
             currentGun = null;
         }
@@ -366,51 +480,51 @@ public class Soldier : Character
         if (currentGun == null)
             Debug.LogError($"Prefab '{weaponPrefabs[index].name}' không có component Gun!");
         else
+        {
             Debug.Log($"🔫 Trang bị: {weaponPrefabs[index].name}");
+            AnalyticsManager.TrackEvent(
+                "WeaponUsed",
+                level: MatchTracker.CurrentLevelNumber,
+                weaponName: weaponPrefabs[index].name,
+                matchId: MatchTracker.ActiveMatchId
+            );
+        }
         idleSkinIndex = index;
+
+        // Cập nhật lại danh sách SpriteRenderer (bao gồm súng mới) cho hit flash & ghost trail
+        CacheSpriteRenderers();
     }
 
-
-    public override void Attack()
+    private bool CanStartAttack()
     {
-        if (isDead)    return;
-        if (isDashing) return;          // Khóa tấn công khi lướt
-        if (currentGun == null) return;
+        if (isDead)    return false;
+        if (isDashing) return false;          // Khóa tấn công khi lướt
+        if (isAttackPending) return false;
+        if (currentGun == null) return false;
 
         // ── Guard ──
         if (!currentGun.CanFire())
         {
-            // Hết đạn + chưa reload → bấm attack lần này mới bắt đầu nạp
-            if (currentGun.GetCurrentAmmo() == 0 && !currentGun.IsReloading())
+            // Hết đạn hoặc không đủ đạn cho phát bắn + chưa reload → tự động nạp lại
+            if (currentGun.NeedsReload() && !currentGun.IsReloading())
             {
                 currentGun.Reload();
                 soldierAnimator?.PlayReload();
             }
-            return;
+            return false;
         }
 
-        // Tính hướng bắn TRƯỚC khi trigger animation
-        Transform nearestEnemy = FindNearestEnemy();
-        Vector2 fireDirection;
+        return true;
+    }
 
-        if (nearestEnemy != null)
-        {
-            // Dùng transform.position của soldier thay vì GetBulletSpawnPosition()
-            // vì lúc này súng chưa vào đúng vị trí attack
-            Vector3 originPos = transform.position;
-            Vector3 enemyPos  = nearestEnemy.position;
-            fireDirection     = (enemyPos - originPos).normalized;
-            lastDirection     = fireDirection;
-        }
-        else
-        {
-            fireDirection = new Vector2(horizontal, vertical).normalized;
-            if (fireDirection == Vector2.zero)
-                fireDirection = lastDirection;
-            else
-                lastDirection = fireDirection;
-        }
+    public void NotifyAutoReload()
+    {
+        soldierAnimator?.PlayReload();
+    }
 
+    private void ExecuteAttack(Vector2 fireDirection)
+    {
+        lastDirection = fireDirection;
         pendingFireDirection = fireDirection;
         currentGun.AimAt(fireDirection);
 
@@ -423,7 +537,50 @@ public class Soldier : Character
         // Nếu fireDelay > 0: chờ animation đưa súng lên rồi mới bắn
         // Nếu fireDelay = 0: bạn đang dùng Animation Event (OnFireEvent) thay thế
         if (fireDelay > 0f)
+        {
+            isAttackPending = true;
             StartCoroutine(DelayedFire(fireDirection, fireDelay));
+        }
+    }
+
+    public override void Attack()
+    {
+        if (!CanStartAttack()) return;
+
+        // Tính hướng bắn TRƯỚC khi trigger animation
+        Transform nearestEnemy = FindNearestEnemy();
+        Vector2 fireDirection;
+
+        if (nearestEnemy != null)
+        {
+            // Dùng transform.position của soldier thay vì GetBulletSpawnPosition()
+            // vì lúc này súng chưa vào đúng vị trí attack
+            Vector3 originPos = transform.position;
+            Vector3 enemyPos  = nearestEnemy.position;
+            fireDirection     = (enemyPos - originPos).normalized;
+        }
+        else
+        {
+            fireDirection = new Vector2(horizontal, vertical).normalized;
+            if (fireDirection == Vector2.zero)
+                fireDirection = lastDirection;
+        }
+
+        ExecuteAttack(fireDirection);
+    }
+
+    /// <summary>Bắn về phía vị trí thế giới chỉ định (dùng cho điều khiển chuột PC)</summary>
+    public void AttackAt(Vector2 worldTarget)
+    {
+        if (!CanStartAttack()) return;
+
+        Vector2 fireDirection = worldTarget - (Vector2)transform.position;
+        if (fireDirection.sqrMagnitude < 0.0001f)
+            fireDirection = lastDirection;
+        else
+            fireDirection.Normalize();
+
+        ExecuteAttack(fireDirection);
     }
 
     /// <summary>
@@ -439,9 +596,16 @@ public class Soldier : Character
 
     private IEnumerator DelayedFire(Vector2 direction, float delay)
     {
-        yield return new WaitForSeconds(delay);
-        if (currentGun != null)
-            currentGun.Fire(direction);
+        try
+        {
+            yield return new WaitForSeconds(delay);
+            if (!isDead && !isDashing && currentGun != null)
+                currentGun.Fire(direction);
+        }
+        finally
+        {
+            isAttackPending = false;
+        }
     }
 
     /// <summary>
@@ -472,10 +636,11 @@ public class Soldier : Character
         if (hp <= 0 && !isDead)
         {
             isDead = true;
+            isAttackPending = false;
             Debug.Log("Player đã chết");
 
             // Dừng ngay chuyển động
-            rb.velocity = Vector2.zero;
+            rb.linearVelocity = Vector2.zero;
             rb.isKinematic = true;
 
             // Tắt collider để zombie không tiếp tục gây sát thương
@@ -486,6 +651,23 @@ public class Soldier : Character
             soldierAnimator?.PlayDie();
             if (dieSound != null && audioSource != null)
                 audioSource.PlayOneShot(dieSound);
+
+            // Ghi nhận sự kiện tử vong theo Wave & đóng phiên trận đấu trên máy chủ
+            var scenMgr = FindFirstObjectByType<ZombieScenarioManager>();
+            int dieWave = scenMgr != null ? scenMgr.CurrentWaveNumber : 1;
+            AnalyticsManager.TrackEvent(
+                "DieAtWave",
+                level: MatchTracker.CurrentLevelNumber,
+                wave: dieWave,
+                survivalSeconds: Mathf.FloorToInt(MatchTracker.SurvivalSeconds),
+                zombiesKilled: MatchTracker.ZombiesKilled,
+                isWin: false,
+                matchId: MatchTracker.ActiveMatchId
+            );
+            _ = MatchTracker.FinishMatchSessionAsync(false, null);
+
+            // Gửi kết quả trận đấu lên Leaderboard & cập nhật nhiệm vụ ngày
+            MatchTracker.SubmitMatchResult(false);
 
             // Hiện Panel Game Over sau khi diễn xong animation chết
             if (PlayerUIManager.Instance != null)
@@ -500,7 +682,7 @@ public class Soldier : Character
 
     protected override void Move()
     {
-        if (isDead) { rb.velocity = Vector2.zero; return; }
+        if (isDead) { rb.linearVelocity = Vector2.zero; return; }
 
         // Quan trọng: Gọi hàm DecayKnockback() của class cha để lực hất văng giảm dần
         DecayKnockback();
@@ -508,7 +690,7 @@ public class Soldier : Character
         // Nếu đang lướt thì ưu tiên lấy velocity của Dash (vẫn cộng dồn knockback nếu có)
         if (isDashing)
         {
-            rb.velocity = dashDirection * dashSpeed + knockbackVelocity;
+            rb.linearVelocity = dashDirection * dashSpeed + knockbackVelocity;
             return;
         }
 
@@ -518,7 +700,7 @@ public class Soldier : Character
         Vector2 moveDirection = new Vector2(horizontal, vertical).normalized;
         
         // Cộng tổng tất cả các lực: Di chuyển cơ bản + Giật lùi của súng + Lực hất văng của Boss
-        rb.velocity = moveDirection * speed + recoilVelocity + knockbackVelocity;
+        rb.linearVelocity = moveDirection * speed + recoilVelocity + knockbackVelocity;
     }
 
     /// <summary>Nhận xung lực giật lùi từ súng</summary>
@@ -548,6 +730,7 @@ public class Soldier : Character
     /// <summary>Chuyển sang súng tiếp theo (E / Scroll lên)</summary>
     public void SwitchToNextWeapon()
     {
+        if (isDead) return;
         if (weaponPrefabs == null || weaponPrefabs.Length <= 1) return;
         currentWeaponIndex = (currentWeaponIndex + 1) % weaponPrefabs.Length;
         if (switchGunSound != null && audioSource != null)
@@ -558,15 +741,32 @@ public class Soldier : Character
     /// <summary>Chuyển sang súng trước đó (Q / Scroll xuống)</summary>
     public void SwitchToPreviousWeapon()
     {
+        if (isDead) return;
         if (weaponPrefabs == null || weaponPrefabs.Length <= 1) return;
         currentWeaponIndex = (currentWeaponIndex - 1 + weaponPrefabs.Length) % weaponPrefabs.Length;
+        if (switchGunSound != null && audioSource != null)
+            audioSource.PlayOneShot(switchGunSound);
+        EquipWeapon(currentWeaponIndex);
+    }
+
+    /// <summary>Chuyển trực tiếp sang súng theo index (Phím 1, 2, 3 trên PC)</summary>
+    public void SwitchToWeapon(int index)
+    {
+        if (isDead) return;
+        if (weaponPrefabs == null || index < 0 || index >= weaponPrefabs.Length) return;
+        if (index == currentWeaponIndex) return;
+
+        currentWeaponIndex = index;
+        if (switchGunSound != null && audioSource != null)
+            audioSource.PlayOneShot(switchGunSound);
         EquipWeapon(currentWeaponIndex);
     }
 
     /// <summary>Nạp đạn súng hiện tại (R)</summary>
     public void ReloadCurrentWeapon()
     {
-        if (currentGun != null)
+        if (isDead || isDashing) return;
+        if (currentGun != null && !currentGun.IsReloading() && currentGun.GetCurrentAmmo() < currentGun.GetMaxAmmo())
         {
             currentGun.Reload();
             soldierAnimator?.PlayReload();
@@ -599,22 +799,50 @@ public class Soldier : Character
     public bool   IsDashReady()          => dashCooldownTimer <= 0;
 
     // ──── Boom ────
-    /// <summary>Ném lựu đạn về hướng địch gần nhất hoặc hướng cuối</summary>
-    public void ThrowBoom()
+    private bool CanThrowBoom()
     {
-        if (isDead)    return;
-        if (isDashing) return; // Khóa ném bom khi lướt
+        if (isDead)    return false;
+        if (isDashing) return false; // Khóa ném bom khi lướt
 
         if (boomPrefab == null)
         {
             Debug.LogWarning("Chưa gán boomPrefab!");
-            return;
+            return false;
         }
         if (boomCooldownTimer > 0)
         {
             Debug.Log($"Boom đang hồi! Chờ thêm {boomCooldownTimer:F1}s");
-            return;
+            return false;
         }
+        return true;
+    }
+
+    private void ThrowBoomToPosition(Vector2 targetPos)
+    {
+        Vector3 origin = throwPoint != null ? throwPoint.position : transform.position;
+
+        // Quay mặt về hướng ném + trigger animation
+        Vector2 throwDir = (targetPos - (Vector2)origin).normalized;
+        if (throwDir != Vector2.zero)
+            FlipToward(throwDir);
+        soldierAnimator?.PlayThrowBoom();
+
+        // Spawn boom
+        GameObject boomObj = Instantiate(boomPrefab, origin, Quaternion.identity);
+        if (boomSound != null && audioSource != null)
+            audioSource.PlayOneShot(boomSound);
+        Boom boom = boomObj.GetComponent<Boom>();
+        if (boom != null)
+            boom.Throw(targetPos, attack);
+
+        boomCooldownTimer = boomCooldown;
+        Debug.Log($"💣 Ném boom! Bắt đầu đếm ngược hồi chiêu {boomCooldown}s");
+    }
+
+    /// <summary>Ném lựu đạn về hướng địch gần nhất hoặc hướng cuối</summary>
+    public void ThrowBoom()
+    {
+        if (!CanThrowBoom()) return;
 
         // Xác định vị trí đích ném
         Vector2 targetPos;
@@ -631,21 +859,22 @@ public class Soldier : Character
             targetPos = (Vector2)origin + lastDirection.normalized * 5f;
         }
 
-        // Quay mặt về hướng ném + trigger animation
-        Vector2 throwDir = ((Vector2)targetPos - (Vector2)origin).normalized;
-        FlipToward(throwDir);
-        soldierAnimator?.PlayThrowBoom();
+        ThrowBoomToPosition(targetPos);
+    }
 
-        // Spawn boom
-        GameObject boomObj = Instantiate(boomPrefab, origin, Quaternion.identity);
-        if (boomSound != null && audioSource != null)
-            audioSource.PlayOneShot(boomSound);
-        Boom boom = boomObj.GetComponent<Boom>();
-        if (boom != null)
-            boom.Throw(targetPos, attack);
+    /// <summary>Ném lựu đạn tới vị trí thế giới chỉ định (dùng cho chuột phải PC)</summary>
+    public void ThrowBoomAt(Vector2 worldTarget)
+    {
+        if (!CanThrowBoom()) return;
 
-        boomCooldownTimer = boomCooldown;
-        Debug.Log($"💣 Ném boom! Bắt đầu đếm ngược hồi chiêu {boomCooldown}s");
+        Vector2 origin = throwPoint != null ? (Vector2)throwPoint.position : (Vector2)transform.position;
+        Vector2 offset = worldTarget - origin;
+        if (offset.sqrMagnitude < 0.0001f)
+            offset = lastDirection.normalized * 3f;
+        else
+            offset = Vector2.ClampMagnitude(offset, maxBoomThrowDistance);
+
+        ThrowBoomToPosition(origin + offset);
     }
 
     // ──── Dash ────

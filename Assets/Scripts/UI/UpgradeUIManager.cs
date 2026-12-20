@@ -1,10 +1,6 @@
 using UnityEngine;
 using TMPro;
 using UnityEngine.UI;
-using Firebase.Auth;
-using Firebase.Firestore;
-using Firebase.Extensions;
-using System.Collections.Generic;
 
 public class UpgradeUIManager : MonoBehaviour
 {
@@ -42,6 +38,7 @@ public class UpgradeUIManager : MonoBehaviour
     private int addedAttackPoints = 0;
     private int addedHpPoints = 0;
     private int addedDefendPoints = 0;
+    private bool isSubmitting = false;
 
     private void Awake()
     {
@@ -55,6 +52,14 @@ public class UpgradeUIManager : MonoBehaviour
 
     private void OnEnable()
     {
+        if (RemoteConfigManager.Instance != null && RemoteConfigManager.Instance.Config != null)
+        {
+            var cfg = RemoteConfigManager.Instance.Config;
+            if (cfg.attackPerPoint > 0f) attackPerPoint = cfg.attackPerPoint;
+            if (cfg.hpPerPoint > 0f) hpPerPoint = cfg.hpPerPoint;
+            if (cfg.defendPerPoint > 0f) defendPerPoint = cfg.defendPerPoint;
+            if (cfg.upgradeGoldPerPoint > 0) goldPerPoint = cfg.upgradeGoldPerPoint;
+        }
         ResetPoints();
         UpdateUI();
     }
@@ -149,7 +154,7 @@ public class UpgradeUIManager : MonoBehaviour
 
         // Cập nhật chi phí
         if (totalPointsText != null) totalPointsText.text = totalPoints.ToString();
-        if (totalCostText != null) totalCostText.text = "-" +totalCost.ToString();
+        if (totalCostText != null) totalCostText.text = "-" + totalCost.ToString();
 
         // Cảnh báo Vàng
         if (warningText != null)
@@ -168,8 +173,9 @@ public class UpgradeUIManager : MonoBehaviour
 
     // ================= XÁC NHẬN NÂNG CẤP ================= //
 
-    public void ConfirmUpgrade()
+    public async void ConfirmUpgrade()
     {
+        if (isSubmitting) return;
         if (DataGame.Instance == null) return;
 
         int totalPoints = addedAttackPoints + addedHpPoints + addedDefendPoints;
@@ -190,37 +196,53 @@ public class UpgradeUIManager : MonoBehaviour
             return;
         }
 
-        // Tính toán chỉ số mới
-        float newAtk = DataGame.Instance.Attack + (addedAttackPoints * attackPerPoint);
-        float newHp = DataGame.Instance.MaxHp + (addedHpPoints * hpPerPoint);
-        float newSpd = DataGame.Instance.Speed; // Giữ nguyên tốc độ
-        float newDef = DataGame.Instance.Defend + (addedDefendPoints * defendPerPoint);
-        int newGold = DataGame.Instance.Gold - totalCost;
+        isSubmitting = true;
+        if (warningText != null) warningText.text = "<color=yellow>Đang lưu nâng cấp...</color>";
 
-        // Cập nhật vào Singleton DataGame
-        DataGame.Instance.UpdateProfileData(
-            DataGame.Instance.Username,
-            newAtk,
-            newHp,
-            newSpd,
-            newDef,
-            newGold,
-            DataGame.Instance.CurrentLevel
-        );
+        try
+        {
+            var result = await AwsApiClient.PostAsync<ProfileResponse>(
+                "/profile/upgrade",
+                new UpgradeRequest
+                {
+                    attackPoints = addedAttackPoints,
+                    hpPoints = addedHpPoints,
+                    defendPoints = addedDefendPoints
+                },
+                requiresAuth: true
+            );
 
-        // Lưu lên Firestore
-        SaveToFirestore(newAtk, newHp, newSpd, newDef, newGold);
+            if (result.Success && result.Data != null && result.Data.profile != null)
+            {
+                DataGame.Instance.ApplyProfileDto(result.Data.profile);
 
-        // Reset bộ đếm điểm tạm thời và cập nhật UI nội bộ
-        ResetPoints();
-        UpdateUI();
-        
-        // Cập nhật giao diện của MainMenu (hiển thị số vàng mới)
-        MainMenuManager mainMenu = FindObjectOfType<MainMenuManager>();
-        if (mainMenu != null) mainMenu.UpdateProfileUI();
-        
-        if (warningText != null) warningText.text = "<color=green>Nâng cấp thành công!</color>";
-        PlaySound(successSound);
+                ResetPoints();
+                UpdateUI();
+
+                MainMenuManager mainMenu = FindObjectOfType<MainMenuManager>();
+                if (mainMenu != null) mainMenu.UpdateProfileUI();
+
+                if (warningText != null) warningText.text = "<color=green>Nâng cấp thành công!</color>";
+                PlaySound(successSound);
+
+                // Cập nhật tiến độ nhiệm vụ ngày (fire-and-forget)
+                _ = AwsApiClient.PostAsync<QuestProgressResponse>(
+                    "/quests/progress",
+                    new QuestProgressRequest { killsDelta = 0, winsDelta = 0, upgradesDelta = 1 },
+                    requiresAuth: true
+                );
+            }
+            else
+            {
+                string err = string.IsNullOrEmpty(result.ErrorMessage) ? "Lỗi khi lưu nâng cấp!" : result.ErrorMessage;
+                if (warningText != null) warningText.text = $"<color=red>{err}</color>";
+                PlaySound(errorSound);
+            }
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
     }
 
     private void PlaySound(AudioClip clip)
@@ -228,31 +250,6 @@ public class UpgradeUIManager : MonoBehaviour
         if (clip != null && audioSource != null)
         {
             audioSource.PlayOneShot(clip);
-        }
-    }
-
-    private void SaveToFirestore(float attack, float maxHp, float speed, float defend, int gold)
-    {
-        FirebaseAuth auth = FirebaseAuth.DefaultInstance;
-        if (auth != null && auth.CurrentUser != null)
-        {
-            FirebaseFirestore db = FirebaseFirestore.DefaultInstance;
-            string uid = auth.CurrentUser.UserId;
-
-            Dictionary<string, object> updates = new Dictionary<string, object>
-            {
-                { "attack", attack },
-                { "maxHp", maxHp },
-                { "speed", speed },
-                { "defend", defend },
-                { "gold", gold }
-            };
-
-            db.Collection("Users").Document(uid).UpdateAsync(updates).ContinueWithOnMainThread(task =>
-            {
-                if (task.IsFaulted) Debug.LogError("Lỗi khi lưu nâng cấp: " + task.Exception);
-                else Debug.Log("Lưu nâng cấp thành công lên Firestore!");
-            });
         }
     }
 }

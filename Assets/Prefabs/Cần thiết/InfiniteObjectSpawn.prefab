@@ -16,7 +16,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &4190177929791153860
 Transform:
   m_ObjectHideFlags: 0
@@ -39,11 +39,12 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 8083469847024371077}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: f13b3aa7addcf3a4d9d484a2c69e1d02, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  spawningEnabled: 0
   obstaclePrefabs:
   - {fileID: 3579860501230016834, guid: 7ce8e14d4d829f6469a8bd3bd4744c6e, type: 3}
   - {fileID: 8090173702945990928, guid: 07623f9d568acc640ab5167b095ba8f3, type: 3}

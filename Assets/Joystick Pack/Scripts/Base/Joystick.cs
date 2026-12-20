@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -39,6 +39,8 @@ public class Joystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPoint
     private Camera cam;
 
     private Vector2 input = Vector2.zero;
+    private bool isPointerDragging = false;
+    public bool IsDragging => isPointerDragging;
 
     protected virtual void Start()
     {
@@ -59,6 +61,7 @@ public class Joystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPoint
 
     public virtual void OnPointerDown(PointerEventData eventData)
     {
+        isPointerDragging = true;
         OnDrag(eventData);
     }
 
@@ -131,8 +134,27 @@ public class Joystick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPoint
 
     public virtual void OnPointerUp(PointerEventData eventData)
     {
+        isPointerDragging = false;
         input = Vector2.zero;
-        handle.anchoredPosition = Vector2.zero;
+        if (handle != null)
+            handle.anchoredPosition = Vector2.zero;
+    }
+
+    private void OnDisable()
+    {
+        isPointerDragging = false;
+        input = Vector2.zero;
+        if (handle != null)
+            handle.anchoredPosition = Vector2.zero;
+    }
+
+    public void SetExternalVisualInput(Vector2 externalInput)
+    {
+        if (isPointerDragging || background == null || handle == null) return;
+
+        Vector2 clamped = externalInput.sqrMagnitude > 1f ? externalInput.normalized : externalInput;
+        Vector2 radius = background.sizeDelta / 2f;
+        handle.anchoredPosition = clamped * radius * handleRange;
     }
 
     protected Vector2 ScreenPointToAnchoredPosition(Vector2 screenPosition)

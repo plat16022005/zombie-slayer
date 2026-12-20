@@ -1,9 +1,4 @@
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
-using Firebase.Firestore;
-using Firebase.Auth;
-using Firebase.Extensions;
 using TMPro;
 using UnityEngine.UI;
 using UnityEngine.SceneManagement;
@@ -19,27 +14,23 @@ public class MainMenuManager : MonoBehaviour
     [Header("Profile Stats")]
     [SerializeField] private TextMeshProUGUI usernameText;
     [SerializeField] private TextMeshProUGUI coinText;
+    [SerializeField] private Image profileAvatarImage;
 
     [Header("Level Selection UI")]
     [SerializeField] private Transform levelsContent;
 
-    private FirebaseFirestore db;
-    private FirebaseAuth auth;
-    private string currentUserId;
-
     private void Start()
     {
-        auth = FirebaseAuth.DefaultInstance;
-        db = FirebaseFirestore.DefaultInstance;
+        if (DataGame.Instance != null)
+            DataGame.Instance.OnProfileUpdated += HandleProfileUpdated;
 
-        if (auth.CurrentUser != null)
+        if (AwsAuthManager.Instance != null && AwsAuthManager.Instance.IsLoggedIn)
         {
-            currentUserId = auth.CurrentUser.UserId;
             CheckUserData();
         }
         else
         {
-            Debug.LogError("No user is logged in!");
+            Debug.LogError("[AWS] No user is logged in!");
         }
 
         if (submitNameButton != null)
@@ -51,7 +42,34 @@ public class MainMenuManager : MonoBehaviour
         {
             nameInputField.characterLimit = 15; // Giới hạn 15 ký tự
             nameInputField.onValidateInput += ValidateNameInput; // Lọc ký tự khi gõ
+            nameInputField.onSubmit.AddListener(_ =>
+            {
+                if (submitNameButton != null && submitNameButton.interactable)
+                    OnSubmitName();
+            });
         }
+
+        // Gắn toàn bộ UI Nhóm 1 (BXH, Cửa Hàng 9 nhân vật + 3 súng, Điểm danh & Nhiệm vụ, Event Banner)
+        Group1MainMenuUI.AttachToMainMenu(this);
+    }
+
+    private void OnDestroy()
+    {
+        if (DataGame.Instance != null)
+            DataGame.Instance.OnProfileUpdated -= HandleProfileUpdated;
+    }
+
+    private void HandleProfileUpdated()
+    {
+        UpdateProfileUI();
+        SetupLevelButtons();
+    }
+
+    public TMP_FontAsset GetUIFont()
+    {
+        if (usernameText != null && usernameText.font != null) return usernameText.font;
+        if (coinText != null && coinText.font != null) return coinText.font;
+        return null;
     }
 
     private char ValidateNameInput(string text, int charIndex, char addedChar)
@@ -74,7 +92,7 @@ public class MainMenuManager : MonoBehaviour
             {
                 Debug.Log($"Welcome back, {DataGame.Instance.Username}!");
                 UpdateProfileUI();
-                
+
                 SetupLevelButtons();
             }
             else
@@ -89,8 +107,10 @@ public class MainMenuManager : MonoBehaviour
         }
     }
 
-    private void OnSubmitName()
+    private async void OnSubmitName()
     {
+        if (nameInputField == null || submitNameButton == null) return;
+
         string username = nameInputField.text.Trim();
         if (string.IsNullOrEmpty(username))
         {
@@ -106,110 +126,44 @@ public class MainMenuManager : MonoBehaviour
 
         // Tạm khóa nút để tránh spam
         submitNameButton.interactable = false;
-        SetStatus("Đang kiểm tra tên...", Color.yellow);
+        SetStatus("Đang tạo hồ sơ chiến binh...", Color.yellow);
 
-        DocumentReference usernameDoc = db.Collection("Usernames").Document(username);
-        
-        usernameDoc.GetSnapshotAsync().ContinueWithOnMainThread(task =>
+        var result = await AwsApiClient.PostAsync<ProfileResponse>(
+            "/profile",
+            new CreateProfileRequest { username = username },
+            requiresAuth: true
+        );
+
+        if (result.Success && result.Data != null && result.Data.profile != null)
         {
-            if (task.IsFaulted)
+            SetStatus("Tạo thành công!", Color.green);
+            Debug.Log("[AWS] User data created successfully.");
+
+            if (DataGame.Instance != null)
             {
-                SetStatus("Lỗi kết nối. Vui lòng thử lại!", Color.red);
-                submitNameButton.interactable = true;
-                return;
+                DataGame.Instance.ApplyProfileDto(result.Data.profile);
             }
 
-            DocumentSnapshot snapshot = task.Result;
-            if (snapshot.Exists)
-            {
-                SetStatus("Tên đã tồn tại, vui lòng chọn tên khác!", Color.red);
-                submitNameButton.interactable = true;
-            }
-            else
-            {
-                // Tên hợp lệ, tiến hành tạo data
-                CreateUserData(username);
-            }
-        });
-    }
-
-    private void CreateUserData(string username)
-    {
-        SetStatus("Đang khởi tạo nhân vật...", Color.yellow);
-
-        // 1. Tạo thông tin cơ bản cho User
-        float initAttack = 20f;
-        float initMaxHp = 100f;
-        float initSpeed = 10f;
-        float initDefend = 5f;
-        int initGold = 0;
-        int initLevel = 1; // Màn khởi đầu
-
-        Dictionary<string, object> userData = new Dictionary<string, object>
+            if (nameInputPanel != null) nameInputPanel.SetActive(false);
+            UpdateProfileUI();
+            SetupLevelButtons();
+            Group1MainMenuUI.AttachToMainMenu(this);
+        }
+        else
         {
-            { "username", username },
-            { "attack", initAttack },
-            { "maxHp", initMaxHp },
-            { "speed", initSpeed },
-            { "defend", initDefend },
-            { "gold", initGold },
-            { "currentLevel", initLevel }
-        };
-
-        // 2. Ghi nhận username để chống trùng lặp
-        Dictionary<string, object> usernameData = new Dictionary<string, object>
-        {
-            { "uid", currentUserId }
-        };
-
-        // 3. (Tùy chọn) Ghi riêng 1 Collection CurrentLevel theo ý bạn
-        Dictionary<string, object> levelData = new Dictionary<string, object>
-        {
-            { "level", initLevel }
-        };
-
-        DocumentReference userDoc = db.Collection("Users").Document(currentUserId);
-        DocumentReference usernameDoc = db.Collection("Usernames").Document(username);
-        DocumentReference levelDoc = db.Collection("CurrentLevel").Document(currentUserId);
-
-        // Dùng Batch để ghi đồng thời, đảm bảo tính toàn vẹn dữ liệu
-        WriteBatch batch = db.StartBatch();
-        batch.Set(userDoc, userData);
-        batch.Set(usernameDoc, usernameData);
-        batch.Set(levelDoc, levelData);
-
-        batch.CommitAsync().ContinueWithOnMainThread(task =>
-        {
-            if (task.IsFaulted)
-            {
-                SetStatus("Tạo nhân vật thất bại!", Color.red);
-                submitNameButton.interactable = true;
-                Debug.LogError("Batch write failed: " + task.Exception);
-            }
-            else
-            {
-                SetStatus("Tạo thành công!", Color.green);
-                Debug.Log("User data created successfully.");
-                
-                // Cập nhật vào Singleton DataGame
-                if (DataGame.Instance != null)
-                {
-                    DataGame.Instance.UpdateProfileData(username, initAttack, initMaxHp, initSpeed, initDefend, initGold, initLevel);
-                }
-
-                // Ẩn panel nhập tên
-                if (nameInputPanel != null) nameInputPanel.SetActive(false);
-                UpdateProfileUI();
-                
-                SetupLevelButtons();
-            }
-        });
+            string err = string.IsNullOrEmpty(result.ErrorMessage)
+                ? "Tạo nhân vật thất bại!"
+                : result.ErrorMessage;
+            SetStatus(err, Color.red);
+            submitNameButton.interactable = true;
+            Debug.LogWarning("[AWS] Create profile failed: " + err);
+        }
     }
 
     private void SetupLevelButtons()
     {
         if (levelsContent == null) return;
-        
+
         int currentLevel = 1;
         if (DataGame.Instance != null && DataGame.Instance.HasProfile)
         {
@@ -224,29 +178,38 @@ public class MainMenuManager : MonoBehaviour
 
             Transform bgTransform = levelBtn.Find("Bg");
             Transform lockTransform = levelBtn.Find("Lock");
+            Transform badgeTransform = levelBtn.Find("StateBadge");
 
             if (bgTransform == null || lockTransform == null) continue;
 
             // Lấy toàn bộ component Image nằm trong Bg (kể cả các child của Bg)
             Image[] bgImages = bgTransform.GetComponentsInChildren<Image>(true);
+            Image badgeImg = badgeTransform != null ? badgeTransform.GetComponent<Image>() : null;
+            TextMeshProUGUI badgeTxt = badgeTransform != null ? badgeTransform.GetComponentInChildren<TextMeshProUGUI>(true) : null;
 
             if (levelOfButton < currentLevel)
             {
-                // Màn đã qua: Ảnh nền Trắng, ẩn Khóa
+                // Màn đã qua: ảnh sáng rõ, ẩn Khóa, badge xanh ngọc
                 SetImagesColor(bgImages, Color.white);
                 lockTransform.gameObject.SetActive(false);
+                if (badgeImg != null) badgeImg.color = new Color(0.14f, 0.56f, 0.35f, 1f);
+                if (badgeTxt != null) { badgeTxt.text = "ĐÃ QUA • CHƠI LẠI"; badgeTxt.color = Color.white; }
             }
             else if (levelOfButton == currentLevel)
             {
-                // Màn hiện tại: Ảnh nền Xám đậm, ẩn Khóa
-                SetImagesColor(bgImages, new Color(0.4f, 0.4f, 0.4f, 1f));
+                // Màn hiện tại: ảnh sáng nổi bật, ẩn Khóa, badge vàng hổ phách
+                SetImagesColor(bgImages, Color.white);
                 lockTransform.gameObject.SetActive(false);
+                if (badgeImg != null) badgeImg.color = new Color(0.84f, 0.54f, 0.07f, 1f);
+                if (badgeTxt != null) { badgeTxt.text = "CHIẾN NGAY"; badgeTxt.color = Color.white; }
             }
             else
             {
-                // Màn chưa tới: Ảnh nền Đen, hiện Khóa
-                SetImagesColor(bgImages, Color.black);
+                // Màn chưa tới: làm tối nhẹ để vẫn thấy nền bản đồ, hiện Khóa
+                SetImagesColor(bgImages, new Color(0.32f, 0.35f, 0.42f, 1f));
                 lockTransform.gameObject.SetActive(true);
+                if (badgeImg != null) badgeImg.color = new Color(0.16f, 0.19f, 0.25f, 1f);
+                if (badgeTxt != null) { badgeTxt.text = "CHƯA MỞ KHÓA"; badgeTxt.color = new Color(0.62f, 0.68f, 0.76f, 1f); }
             }
 
             Button btn = levelBtn.GetComponent<Button>();
@@ -271,20 +234,30 @@ public class MainMenuManager : MonoBehaviour
 
     private void SetStatus(string msg, Color color)
     {
-        PanelStatus.SetActive(true);
+        if (PanelStatus != null) PanelStatus.SetActive(true);
         if (statusText != null)
         {
             statusText.text = msg;
             statusText.color = color;
         }
     }
+
     public void StartThisLevel(string sceneName)
     {
+        if (!string.IsNullOrEmpty(sceneName) && sceneName.StartsWith("Level") &&
+            int.TryParse(sceneName.Replace("Level", ""), out int levelNum))
+        {
+            MatchTracker.StartMatchSession(levelNum);
+        }
         SceneManager.LoadScene(sceneName);
     }
+
     public void Logout()
     {
-        FirebaseAuthManager.Instance.SignOut();
+        if (AwsAuthManager.Instance != null)
+        {
+            AwsAuthManager.Instance.SignOut();
+        }
     }
 
     public void UpdateProfileUI()
@@ -292,7 +265,16 @@ public class MainMenuManager : MonoBehaviour
         if (DataGame.Instance != null && DataGame.Instance.HasProfile)
         {
             if (usernameText != null) usernameText.text = DataGame.Instance.Username;
-            if (coinText != null) coinText.text = DataGame.Instance.Gold.ToString();
+            if (coinText != null) coinText.text = DataGame.Instance.Gold.ToString("N0");
+            if (profileAvatarImage != null)
+            {
+                Sprite sp = Resources.Load<Sprite>("UI/soldier_avatar");
+                if (sp != null)
+                {
+                    profileAvatarImage.sprite = sp;
+                    profileAvatarImage.preserveAspect = true;
+                }
+            }
         }
     }
 }

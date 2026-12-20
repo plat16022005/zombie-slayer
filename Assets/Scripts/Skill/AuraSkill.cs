@@ -50,8 +50,10 @@ public class AuraSkill : MonoBehaviour
             
             // Ép Z = -0.5f để đè lên Background luôn lúc khởi tạo
             activeAuraParticle.transform.localPosition = new Vector3(0, 0, -0.5f);
+            activeAuraParticle.Play();
         }
         
+        tickTimer = 0f;
         // Cập nhật lại độ lớn của hình ảnh cho khớp với thông số
         UpdateVisualScale();
     }

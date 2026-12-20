@@ -46,10 +46,11 @@ public class AirSupportSkill : MonoBehaviour
         Camera cam = Camera.main;
         if (cam == null) return;
 
-        // Tính toạ độ 2 cạnh màn hình trong World Space (Z=nearClipPlane)
+        // Tính toạ độ 2 cạnh màn hình trong World Space
         // x = 1.2 là cách mép phải một chút, x = -0.2 là cách mép trái một chút. y = 0.8 là bay tít trên cao
-        Vector3 rightEdge = cam.ViewportToWorldPoint(new Vector3(1.2f, 0.8f, cam.nearClipPlane));
-        Vector3 leftEdge = cam.ViewportToWorldPoint(new Vector3(-0.2f, 0.8f, cam.nearClipPlane));
+        float depth = cam.orthographic ? cam.nearClipPlane : Mathf.Abs(cam.transform.position.z);
+        Vector3 rightEdge = cam.ViewportToWorldPoint(new Vector3(1.2f, 0.8f, depth));
+        Vector3 leftEdge = cam.ViewportToWorldPoint(new Vector3(-0.2f, 0.8f, depth));
 
         // Sinh máy bay ở bên Phải màn hình và GIỮ NGUYÊN góc quay gốc của Prefab
         Vector3 spawnPos = new Vector3(rightEdge.x, rightEdge.y, 0f);

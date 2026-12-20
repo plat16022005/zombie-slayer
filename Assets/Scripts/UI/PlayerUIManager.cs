@@ -92,6 +92,20 @@ public class PlayerUIManager : MonoBehaviour
     [Tooltip("Text hiển thị tiến trình: Thời gian, Wave, hoặc Boss HP trên cùng màn hình")]
     [SerializeField] private TextMeshProUGUI levelProgressText;
 
+    [Header("AWS Match Stats UI")]
+    [SerializeField] private TextMeshProUGUI matchKillText;
+    [SerializeField] private TextMeshProUGUI matchScoreText;
+    [SerializeField] private TextMeshProUGUI victorySummaryText;
+    [SerializeField] private TextMeshProUGUI defeatSummaryText;
+
+    [Header("Match Summary Stat Cards")]
+    [SerializeField] private TextMeshProUGUI victoryKillsText;
+    [SerializeField] private TextMeshProUGUI victoryTimeText;
+    [SerializeField] private TextMeshProUGUI victoryScoreText;
+    [SerializeField] private TextMeshProUGUI defeatKillsText;
+    [SerializeField] private TextMeshProUGUI defeatTimeText;
+    [SerializeField] private TextMeshProUGUI defeatScoreText;
+
     [Header("Settings UI")]
     [Tooltip("Panel Cài đặt")]
     [SerializeField] private GameObject settingPanel;
@@ -103,6 +117,8 @@ public class PlayerUIManager : MonoBehaviour
     private AudioSource audioSource;
     private Coroutine warningRoutine;
     private Coroutine bloodRoutine;
+    private Coroutine objectiveRoutine;
+    private float objectiveOpenedAtUnscaled = 0f;
 
     [Header("Player Blood UI")]
     [Tooltip("Image màn hình mờ viền đỏ khi bị thương")]
@@ -187,6 +203,15 @@ public class PlayerUIManager : MonoBehaviour
 
     private void Update()
     {
+        if (levelObjectivePanel != null && levelObjectivePanel.activeSelf &&
+            (Time.unscaledTime - objectiveOpenedAtUnscaled) >= 0.25f)
+        {
+            if (Input.GetKeyDown(KeyCode.Space) || Input.GetKeyDown(KeyCode.Return) || Input.GetMouseButtonDown(0))
+            {
+                DismissLevelObjective();
+            }
+        }
+
         if (player == null) return;
         
         // 1. Cập nhật Máu
@@ -242,6 +267,12 @@ public class PlayerUIManager : MonoBehaviour
         // Cooldown súng (Ưu tiên hiện nạp đạn, nếu không nạp đạn thì hiện thời gian chờ bắn kế tiếp)
         // Lưu ý: Cooldown giữa 2 lần bắn (fireRate) thường rất ngắn (0.1s - 0.5s) nên vòng xoay sẽ rất lẹ. Còn Reload sẽ xoay chậm.
         UpdateSkillCooldown(gunCooldownImage, gunCooldownText, player.GetGunCooldown(), player.GetGunMaxCooldown());
+
+        // 5. Cập nhật Kill & Điểm BXH trực tiếp (AWS)
+        if (matchKillText != null)
+            matchKillText.text = $"HẠ GỤC: {MatchTracker.ZombiesKilled}";
+        if (matchScoreText != null)
+            matchScoreText.text = $"ĐIỂM: {MatchTracker.CalculateScore(false):N0}";
     }
 
     private void UpdateSkillCooldown(Image fillImage, TextMeshProUGUI text, float currentCooldown, float maxCooldown)
@@ -370,22 +401,45 @@ public class PlayerUIManager : MonoBehaviour
         bloodRoutine = null;
     }
 
-    public void ShowLevelObjective(string objectiveText, float duration = 8f)
+    public void ShowLevelObjective(string objectiveText, float duration = 3.5f)
     {
         if (levelObjectivePanel != null && levelObjectiveText != null)
         {
             Time.timeScale = 0f;
+            objectiveOpenedAtUnscaled = Time.unscaledTime;
             levelObjectiveText.text = objectiveText;
             levelObjectivePanel.SetActive(true);
-            StartCoroutine(HideObjectiveRoutine(duration));
+            if (objectiveRoutine != null) StopCoroutine(objectiveRoutine);
+            objectiveRoutine = StartCoroutine(HideObjectiveRoutine(duration));
         }
+    }
+
+    public void DismissLevelObjective()
+    {
+        if (objectiveRoutine != null)
+        {
+            StopCoroutine(objectiveRoutine);
+            objectiveRoutine = null;
+        }
+        if (levelObjectivePanel != null)
+            levelObjectivePanel.SetActive(false);
+        if (!IsBlockingPanelOpen() && (settingPanel == null || !settingPanel.activeSelf))
+            Time.timeScale = 1f;
     }
 
     IEnumerator HideObjectiveRoutine(float duration)
     {
         yield return new WaitForSecondsRealtime(duration);
-        if (levelObjectivePanel != null) levelObjectivePanel.SetActive(false);
-        Time.timeScale = 1f;
+        objectiveRoutine = null;
+        DismissLevelObjective();
+    }
+
+    public void UpdateVictoryGold(int earnedGold)
+    {
+        if (victoryGoldText != null)
+        {
+            victoryGoldText.text = earnedGold > 0 ? $"+{earnedGold:N0} Vàng" : "0 Vàng";
+        }
     }
 
     public void ShowVictoryPanel(string reason, int earnedGold = 0)
@@ -401,6 +455,15 @@ public class PlayerUIManager : MonoBehaviour
                     victoryGoldText.text = $"+{earnedGold} Vàng";
                 else
                     victoryGoldText.text = "0 Vàng";
+            }
+
+            PopulateStatCards(victoryKillsText, victoryTimeText, victoryScoreText, true);
+            if (victorySummaryText != null)
+            {
+                bool hasStatCards = victoryKillsText != null && victoryTimeText != null && victoryScoreText != null;
+                victorySummaryText.text = hasStatCards
+                    ? "Đã ghi nhận điểm Bảng Xếp Hạng & tiến độ Nhiệm vụ ngày"
+                    : BuildMatchSummaryText(true);
             }
             
             // Tắt toàn bộ âm thanh trong game (nhạc nền, tiếng súng, tiếng zombie)
@@ -431,6 +494,15 @@ public class PlayerUIManager : MonoBehaviour
         {
             Time.timeScale = 0f; // Dừng thời gian
             gameOverPanel.SetActive(true);
+
+            PopulateStatCards(defeatKillsText, defeatTimeText, defeatScoreText, false);
+            if (defeatSummaryText != null)
+            {
+                bool hasStatCards = defeatKillsText != null && defeatTimeText != null && defeatScoreText != null;
+                defeatSummaryText.text = hasStatCards
+                    ? "Đã ghi nhận điểm Bảng Xếp Hạng & tiến độ Nhiệm vụ ngày"
+                    : BuildMatchSummaryText(false);
+            }
             
             // Tắt âm thanh khi game over
             AudioListener.pause = true;
@@ -448,6 +520,30 @@ public class PlayerUIManager : MonoBehaviour
     // CÁC HÀM XỬ LÝ SETTING (KÉO VÀO BUTTON/SLIDER TRONG UNITY)
     // ============================================
 
+    private bool IsBlockingPanelOpen()
+    {
+        bool victoryOpen = victoryPanel != null && victoryPanel.activeSelf;
+        bool gameOverOpen = gameOverPanel != null && gameOverPanel.activeSelf;
+        bool objectiveOpen = levelObjectivePanel != null && levelObjectivePanel.activeSelf;
+        bool levelUpOpen = LevelUpManager.Instance != null && LevelUpManager.Instance.IsLevelUpPanelOpen();
+
+        return victoryOpen || gameOverOpen || objectiveOpen || levelUpOpen;
+    }
+
+    public void ToggleSettingPanel()
+    {
+        if (settingPanel == null) return;
+
+        if (settingPanel.activeSelf)
+        {
+            CloseSettingPanel();
+        }
+        else if (!IsBlockingPanelOpen())
+        {
+            OpenSettingPanel();
+        }
+    }
+
     public void OpenSettingPanel()
     {
         if (settingPanel != null)
@@ -464,7 +560,7 @@ public class PlayerUIManager : MonoBehaviour
             settingPanel.SetActive(false);
             
             // Chỉ khôi phục thời gian nếu người chơi chưa thắng hay chưa mở cái bảng nào khác đè lên
-            if ((victoryPanel == null || !victoryPanel.activeSelf) && (levelObjectivePanel == null || !levelObjectivePanel.activeSelf))
+            if (!IsBlockingPanelOpen())
             {
                 Time.timeScale = 1f;
             }
@@ -490,6 +586,26 @@ public class PlayerUIManager : MonoBehaviour
         Time.timeScale = 1f; // Phải reset lại thời gian trước khi chuyển scene
         AudioListener.pause = false; // Bật lại âm thanh cho scene sau
         SceneManager.LoadScene("MainMenu");
+    }
+
+    public void RestartLevel()
+    {
+        Time.timeScale = 1f;
+        AudioListener.pause = false;
+        SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+    }
+
+    private void PopulateStatCards(TextMeshProUGUI killsTxt, TextMeshProUGUI timeTxt, TextMeshProUGUI scoreTxt, bool isWin)
+    {
+        int kills = MatchTracker.ZombiesKilled;
+        int totalSec = Mathf.FloorToInt(MatchTracker.SurvivalSeconds);
+        int mins = totalSec / 60;
+        int secs = totalSec % 60;
+        int score = MatchTracker.CalculateScore(isWin);
+
+        if (killsTxt != null) killsTxt.text = kills.ToString();
+        if (timeTxt != null) timeTxt.text = $"{mins:00}:{secs:00}";
+        if (scoreTxt != null) scoreTxt.text = score.ToString("N0");
     }
 
     public void UpdateLevelProgress(string text)
@@ -546,6 +662,16 @@ public class PlayerUIManager : MonoBehaviour
         {
             bossHealthPanel.SetActive(false);
         }
+    }
+
+    private string BuildMatchSummaryText(bool isWin)
+    {
+        int kills = MatchTracker.ZombiesKilled;
+        int totalSec = Mathf.FloorToInt(MatchTracker.SurvivalSeconds);
+        int mins = totalSec / 60;
+        int secs = totalSec % 60;
+        int score = MatchTracker.CalculateScore(isWin);
+        return $"Tiêu diệt: <color=#FF6B6B>{kills}</color>   •   Sinh tồn: <color=#5CC2FF>{mins:00}:{secs:00}</color>   •   Điểm BXH: <color=#F5B82E>{score:N0}</color>\n<size=80%><color=#9AA5B4>Đã ghi nhận điểm Bảng Xếp Hạng & tiến độ Nhiệm vụ ngày</color></size>";
     }
 
     public void UpdateExpUI(int currentExp, int maxExp, int level)

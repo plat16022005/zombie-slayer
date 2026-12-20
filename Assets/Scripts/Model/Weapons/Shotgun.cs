@@ -10,6 +10,8 @@ public class Shotgun : Gun
     [Header("Shotgun Settings")]
     [SerializeField] private int pelletCount = 5;       // Số viên đạn mỗi lần bắn
     [SerializeField] private float spreadAngle = 40f;   // Tổng góc quạt (độ)
+    protected override string WeaponId => "shotgun";
+
     protected override void Init()
     {
         fireRate    = 1.2f;
@@ -20,6 +22,15 @@ public class Shotgun : Gun
 
     // Mỗi phát bắn tiêu hao đúng số viên đạn (= pelletCount)
     protected override int AmmoCostPerShot => pelletCount;
+
+    protected override void ApplyRemoteAndUpgradeModifiers()
+    {
+        base.ApplyRemoteAndUpgradeModifiers();
+        if (pelletCount > 1 && maxAmmo % pelletCount != 0)
+        {
+            maxAmmo = ((maxAmmo + pelletCount - 1) / pelletCount) * pelletCount;
+        }
+    }
 
 
     public override void Fire(Vector2 direction)
@@ -36,7 +47,7 @@ public class Shotgun : Gun
         // Ví dụ: 5 viên, spread 40° → -20°, -10°, 0°, +10°, +20°
         float startAngle = -spreadAngle / 2f;
         float step       = pelletCount > 1 ? spreadAngle / (pelletCount - 1) : 0f;
-        float totalDamage = ownerSoldier != null ? ownerSoldier.attack : 0f;
+        float totalDamage = (ownerSoldier != null ? ownerSoldier.attack : 0f) * DamageMultiplier;
 
         for (int i = 0; i < pelletCount; i++)
         {

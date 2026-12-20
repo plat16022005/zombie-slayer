@@ -1,0 +1,28 @@
+{
+  "eventBannerText": "Sự kiện ra mắt: Điểm danh 7 ngày & Đua Top tuần nhận thưởng Vàng!",
+  "goldMultiplier": 1.0,
+  "upgradeGoldPerPoint": 20,
+  "attackPerPoint": 5,
+  "hpPerPoint": 20,
+  "defendPerPoint": 2,
+  "enemyHpMultiplier": 1.0,
+  "enemyDamageMultiplier": 1.0,
+  "pistol": {
+    "fireRate": 0.4,
+    "maxAmmo": 10,
+    "reloadTime": 1.0,
+    "damageMultiplier": 1.0
+  },
+  "rifle": {
+    "fireRate": 0.15,
+    "maxAmmo": 30,
+    "reloadTime": 2.0,
+    "damageMultiplier": 1.0
+  },
+  "shotgun": {
+    "fireRate": 1.2,
+    "maxAmmo": 20,
+    "reloadTime": 2.0,
+    "damageMultiplier": 1.0
+  }
+}

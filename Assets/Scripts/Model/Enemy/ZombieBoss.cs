@@ -142,7 +142,7 @@ public class ZombieBoss : Zombie
         // Dừng boss hoàn toàn nếu người chơi đã chết
         if (targetSoldier != null && targetSoldier.hp <= 0)
         {
-            rb.velocity = Vector2.zero;
+            rb.linearVelocity = Vector2.zero;
             enemyAnimator?.UpdateState(false);
             StopAllCoroutines(); // Hủy các chiêu đang vận
             isCharging = isSummoning = isJumping = isDashing = false;
@@ -200,7 +200,7 @@ public class ZombieBoss : Zombie
         isCharging = true;
         isDashing = false;
 
-        rb.velocity = Vector2.zero;
+        rb.linearVelocity = Vector2.zero;
 
         // 1. Chốt hướng lao NGAY TỪ ĐẦU (để hiện cảnh báo)
         if (player != null)
@@ -245,7 +245,7 @@ public class ZombieBoss : Zombie
         speed = originalSpeed;
         isCharging = false;
         isDashing = false;
-        rb.velocity = Vector2.zero; // Dừng hẳn ngay lập tức để không bị trôi
+        rb.linearVelocity = Vector2.zero; // Dừng hẳn ngay lập tức để không bị trôi
         
         // Đặt lại thời gian ngẫu nhiên cho lần tung chiêu kế tiếp
         skillTimer = Random.Range(minSkillCooldown, maxSkillCooldown);
@@ -257,7 +257,7 @@ public class ZombieBoss : Zombie
         enemyAnimator?.UpdateState(true);
 
         // Lao thẳng theo hướng ĐÃ CHỐT cố định (dùng velocity thay vì MovePosition để tính chính xác khoảng cách)
-        rb.velocity = chargeDirection * speed;
+        rb.linearVelocity = chargeDirection * speed;
     }
 
     private void ChargeAttack()
@@ -291,7 +291,7 @@ public class ZombieBoss : Zombie
         isSummoning = true;
 
         // Dừng di chuyển
-        rb.velocity = Vector2.zero;
+        rb.linearVelocity = Vector2.zero;
         enemyAnimator?.UpdateState(false);
         
         // Animation
@@ -353,7 +353,7 @@ public class ZombieBoss : Zombie
         ShowJumpWarning(targetPos, jumpAoERadius, 0.5f + jumpDuration);
 
         // 1. Dừng lại, nhún người chuẩn bị nhảy
-        rb.velocity = Vector2.zero;
+        rb.linearVelocity = Vector2.zero;
         enemyAnimator?.UpdateState(false);
         if (bossAnimator != null) bossAnimator.PlayJump();
         else enemyAnimator?.PlayAttack(); // Tạm dùng PlayAttack làm animation khởi động

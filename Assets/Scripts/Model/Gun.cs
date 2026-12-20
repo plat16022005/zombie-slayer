@@ -26,8 +26,10 @@ public abstract class Gun : MonoBehaviour
     private bool        isReloading = false;
     private float       reloadTimer = 0f;
     protected Soldier   ownerSoldier;                       // Soldier cầm súng
+    public float        DamageMultiplier { get; protected set; } = 1f;
 
     protected abstract void Init();
+    protected virtual string WeaponId => "";
 
     /// <summary>
     /// Số đạn tiêu hao mỗi lần bắn. Override ở súng con nếu cần.
@@ -37,6 +39,8 @@ public abstract class Gun : MonoBehaviour
     protected virtual void Awake()
     {
         Init();
+        ApplyRemoteAndUpgradeModifiers();
+        currentAmmo = maxAmmo;
         
         // Lấy hoặc tự động thêm AudioSource
         audioSource = GetComponent<AudioSource>();
@@ -45,6 +49,35 @@ public abstract class Gun : MonoBehaviour
             audioSource = gameObject.AddComponent<AudioSource>();
             audioSource.playOnAwake = false;
             audioSource.spatialBlend = 0f; // 2D sound
+        }
+    }
+
+    protected virtual void ApplyRemoteAndUpgradeModifiers()
+    {
+        DamageMultiplier = 1f;
+        if (string.IsNullOrEmpty(WeaponId)) return;
+
+        // 1. Áp dụng Remote Config từ AWS (S3 / Lambda /config)
+        if (RemoteConfigManager.Instance != null)
+        {
+            WeaponRemoteConfigDto wCfg = RemoteConfigManager.Instance.GetWeaponConfig(WeaponId);
+            if (wCfg != null)
+            {
+                if (wCfg.fireRate > 0f) fireRate = wCfg.fireRate;
+                if (wCfg.maxAmmo > 0) maxAmmo = wCfg.maxAmmo;
+                if (wCfg.reloadTime > 0f) reloadTime = wCfg.reloadTime;
+                if (wCfg.damageMultiplier > 0f) DamageMultiplier = wCfg.damageMultiplier;
+            }
+        }
+
+        // 2. Áp dụng cấp nâng cấp vũ khí từ Cửa hàng (mỗi cấp +12% DMG, +4% tốc bắn, +10% đạn)
+        int weaponLevel = DataGame.Instance != null ? DataGame.Instance.GetWeaponLevel(WeaponId) : 1;
+        if (weaponLevel > 1)
+        {
+            int bonusLevels = weaponLevel - 1;
+            DamageMultiplier *= (1f + 0.12f * bonusLevels);
+            fireRate /= (1f + 0.04f * bonusLevels);
+            maxAmmo = Mathf.RoundToInt(maxAmmo * (1f + 0.10f * bonusLevels));
         }
     }
 
@@ -110,7 +143,13 @@ public abstract class Gun : MonoBehaviour
             audioSource.PlayOneShot(fireSound);
 
         Debug.Log($"Bắn! Đạn còn: {currentAmmo}/{maxAmmo}");
-        // Không tự reload — người chơi phải bấm lại để kích reload
+
+        // Tự động nạp đạn ngay khi không đủ đạn cho phát bắn tiếp theo (đặc biệt với Shotgun)
+        if (currentAmmo < AmmoCostPerShot && !isReloading)
+        {
+            Reload();
+            ownerSoldier?.NotifyAutoReload();
+        }
     }
 
     public bool CanFire()
@@ -186,6 +225,8 @@ public abstract class Gun : MonoBehaviour
 
     public int  GetCurrentAmmo()    => currentAmmo;
     public int  GetMaxAmmo()        => maxAmmo;
+    public int  GetAmmoCostPerShot() => AmmoCostPerShot;
+    public bool NeedsReload()       => currentAmmo < AmmoCostPerShot;
     public bool IsReloading()       => isReloading;
     public float GetReloadProgress() => isReloading ? 1f - (reloadTimer / reloadTime) : 1f;
 

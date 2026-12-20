@@ -53,6 +53,34 @@ public class LevelUpManager : MonoBehaviour
         if (levelUpPanel != null) levelUpPanel.SetActive(false);
     }
 
+    public bool IsLevelUpPanelOpen()
+    {
+        return levelUpPanel != null && levelUpPanel.activeSelf;
+    }
+
+    private void Update()
+    {
+        if (!IsLevelUpPanelOpen()) return;
+
+        if (Input.GetKeyDown(KeyCode.Alpha1) || Input.GetKeyDown(KeyCode.Keypad1))
+            SelectCardByIndex(0);
+        else if (Input.GetKeyDown(KeyCode.Alpha2) || Input.GetKeyDown(KeyCode.Keypad2))
+            SelectCardByIndex(1);
+        else if (Input.GetKeyDown(KeyCode.Alpha3) || Input.GetKeyDown(KeyCode.Keypad3))
+            SelectCardByIndex(2);
+    }
+
+    private void SelectCardByIndex(int index)
+    {
+        if (index < 0 || index >= currentChoices.Count) return;
+        if (cardButtons == null || index >= cardButtons.Length) return;
+
+        Button btn = cardButtons[index];
+        if (btn == null || !btn.gameObject.activeInHierarchy || !btn.interactable) return;
+
+        OnCardSelected(currentChoices[index]);
+    }
+
     public void ShowLevelUpUI()
     {
         pendingLevelUps++;
@@ -104,7 +132,7 @@ public class LevelUpManager : MonoBehaviour
         {
             CardData fallbackCard = ScriptableObject.CreateInstance<CardData>();
             fallbackCard.cardName = "Cứu Thương";
-            fallbackCard.description = "Hồi phục 30% Máu tối đa (Thẻ dự phòng khi đã Max Level mọi thứ).";
+            fallbackCard.description = "Hồi phục 30% Máu tối đa.";
             fallbackCard.isBuff = true;
             fallbackCard.buffType = BuffType.Heal;
             fallbackCard.buffAmount = 0.3f;
@@ -164,7 +192,7 @@ public class LevelUpManager : MonoBehaviour
         }
         
         if (cardDescriptions[index] != null) cardDescriptions[index].text = currentDesc;
-        if (cardLevels[index] != null) cardLevels[index].text = level == 0 ? "New!" : $"Lv.{nextLevel}";
+        if (cardLevels[index] != null) cardLevels[index].text = level == 0 ? "MỚI!" : $"Cấp {nextLevel}";
         
         // Thay đổi background của thẻ dựa vào loại
         if (cardButtons[index] != null)
@@ -217,6 +245,16 @@ public class LevelUpManager : MonoBehaviour
             }
         }
 
+        // Ghi nhận thẻ kỹ năng / buff được chọn
+        AnalyticsManager.TrackEvent(
+            "CardSelected",
+            level: MatchTracker.CurrentLevelNumber,
+            cardName: card.cardName,
+            cardLevel: activeCards[card],
+            isBuff: card.isBuff,
+            matchId: MatchTracker.ActiveMatchId
+        );
+
         // Show next if there are pending level ups
         ShowNextLevelUp();
     }
@@ -265,35 +303,27 @@ public class LevelUpManager : MonoBehaviour
         Soldier player = FindObjectOfType<Soldier>();
         if (player == null || card.skillPrefab == null) return;
 
-        // Xác định parent để chứa Skill
-        Transform parentTransform = player.transform;
-        
+        Vector3 spawnPos = targetSpawnObject != null ? targetSpawnObject.transform.position : player.transform.position;
+        GameObject skillInstance = Instantiate(card.skillPrefab, spawnPos, Quaternion.identity);
         if (targetSpawnObject != null)
         {
-            parentTransform = targetSpawnObject.transform;
+            skillInstance.transform.SetParent(targetSpawnObject.transform);
         }
-        else if (player.skillHolder != null)
-        {
-            parentTransform = player.skillHolder;
-        }
-
-        // Sinh ra prefab của skill và set làm con của vị trí đã chọn
-        GameObject skillInstance = Instantiate(card.skillPrefab, parentTransform.position, Quaternion.identity);
-        skillInstance.transform.SetParent(parentTransform); 
         
         activeSkills[card] = skillInstance;
     }
 
     private void LevelUpSkill(CardData card)
     {
-        if (activeSkills.ContainsKey(card))
-        {
-            GameObject skillObj = activeSkills[card];
-            if (skillObj != null)
-            {
-                // Gọi hàm LevelUp() trên tất cả các component của prefab đó
-                skillObj.SendMessage("LevelUp", SendMessageOptions.DontRequireReceiver);
-            }
-        }
+        if (!activeSkills.ContainsKey(card)) return;
+        GameObject skillObj = activeSkills[card];
+        if (skillObj == null) return;
+
+        if (skillObj.TryGetComponent<UAV>(out var uav)) uav.LevelUp();
+        else if (skillObj.TryGetComponent<AuraSkill>(out var aura)) aura.LevelUp();
+        else if (skillObj.TryGetComponent<LandmineSkill>(out var mine)) mine.LevelUp();
+        else if (skillObj.TryGetComponent<AirSupportSkill>(out var air)) air.LevelUp();
+        else if (skillObj.TryGetComponent<SpinnerController>(out var spin)) spin.LevelUp();
+        else skillObj.SendMessage("LevelUp", SendMessageOptions.DontRequireReceiver);
     }
 }

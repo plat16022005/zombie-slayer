@@ -6,6 +6,8 @@ using UnityEngine;
 public class Rifle : Gun
 {
     [SerializeField] private GameObject bulletPrefab;
+    protected override string WeaponId => "rifle";
+
     protected override void Init()
     {
         fireRate    = 0.15f;
@@ -24,7 +26,7 @@ public class Rifle : Gun
         // Tạo viên đạn từ mũi súng
         if (bulletPrefab != null && bulletSpawnPoint != null)
         {
-            float totalDamage = ownerSoldier != null ? ownerSoldier.attack : 0f;
+            float totalDamage = (ownerSoldier != null ? ownerSoldier.attack : 0f) * DamageMultiplier;
             GameObject bulletObj = Instantiate(bulletPrefab, bulletSpawnPoint.position, Quaternion.identity);
             Bullet bullet = bulletObj.GetComponent<Bullet>();
             if (bullet != null)

@@ -13,6 +13,7 @@ public class ZombieScenarioManager : MonoBehaviour
     public float spawnMargin = 0.1f;
 
     private int currentWaveIndex = 0;
+    public int CurrentWaveNumber => currentWaveIndex + 1;
     private bool hasSpawnedAllWaves = false;
     
     // Tracking Win Conditions
@@ -27,6 +28,15 @@ public class ZombieScenarioManager : MonoBehaviour
 
     private void Start()
     {
+        MatchTracker.ResetForCurrentScene();
+        MatchTracker.EnsureMatchSessionStarted();
+        AnalyticsManager.TrackEvent(
+            "LevelStart",
+            level: MatchTracker.CurrentLevelNumber,
+            wave: 1,
+            matchId: MatchTracker.ActiveMatchId
+        );
+
         if (currentScenario != null && currentScenario.waves != null && currentScenario.waves.Length > 0)
         {
             StartCoroutine(PlayScenarioCoroutine());
@@ -59,6 +69,7 @@ public class ZombieScenarioManager : MonoBehaviour
     private void Update()
     {
         if (isGameWon || currentScenario == null) return;
+        MatchTracker.AddSurvivalTime(Time.deltaTime);
         CheckWinCondition();
         UpdateProgressUI();
     }
@@ -141,38 +152,45 @@ public class ZombieScenarioManager : MonoBehaviour
         }
     }
 
-    private void WinGame(string reason)
+    private async void WinGame(string reason)
     {
         isGameWon = true;
         Debug.Log($"<color=green>[VICTORY] CHIẾN THẮNG: {reason}</color>");
-        
-        int earnedGold = 0;
-        
-        // Mở khóa màn chơi tiếp theo và tặng vàng
-        if (DataGame.Instance != null && DataGame.Instance.HasProfile)
-        {
-            string currentSceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-            if (currentSceneName.StartsWith("Level"))
-            {
-                if (int.TryParse(currentSceneName.Replace("Level", ""), out int currentPlayingLevel))
-                {
-                    // Nếu màn chơi hiện hành là màn chơi cao nhất được mở, ta mở màn tiếp theo và tặng vàng (chỉ nhận vàng lần đầu)
-                    if (currentPlayingLevel == DataGame.Instance.CurrentLevel)
-                    {
-                        DataGame.Instance.UnlockLevel(currentPlayingLevel + 1);
-                        
-                        earnedGold = 1000;
-                        DataGame.Instance.AddGold(earnedGold);
-                    }
-                }
-            }
-        }
 
-        // Gọi UI hiển thị màn hình Win, số vàng nhận được và dừng thời gian
+        string matchIdForAnalytics = MatchTracker.ActiveMatchId;
+
+        // Hiển thị ngay bảng Victory (tạm 0 vàng khi đang chờ máy chủ xác thực)
         if (PlayerUIManager.Instance != null)
         {
-            PlayerUIManager.Instance.ShowVictoryPanel(reason, earnedGold);
-            PlayerUIManager.Instance.HideBossHealth(); // Ẩn thanh máu Boss khi thắng
+            PlayerUIManager.Instance.ShowVictoryPanel(reason, 0);
+            PlayerUIManager.Instance.HideBossHealth();
+        }
+
+        // Gửi kết quả trận đấu lên Leaderboard & tiến độ nhiệm vụ ngày
+        MatchTracker.SubmitMatchResult(true);
+
+        AnalyticsManager.TrackEvent(
+            "LevelComplete",
+            level: MatchTracker.CurrentLevelNumber,
+            wave: CurrentWaveNumber,
+            survivalSeconds: Mathf.FloorToInt(MatchTracker.SurvivalSeconds),
+            zombiesKilled: MatchTracker.ZombiesKilled,
+            isWin: true,
+            matchId: matchIdForAnalytics
+        );
+
+        // Xác thực phiên trận đấu trên máy chủ để cộng vàng & mở khóa màn (chống hack)
+        var verifyRes = await MatchTracker.FinishMatchSessionAsync(true, res =>
+        {
+            if (PlayerUIManager.Instance != null)
+            {
+                PlayerUIManager.Instance.UpdateVictoryGold(res.earnedGold);
+            }
+        });
+
+        if (verifyRes == null && PlayerUIManager.Instance != null)
+        {
+            PlayerUIManager.Instance.UpdateVictoryGold(0);
         }
     }
 

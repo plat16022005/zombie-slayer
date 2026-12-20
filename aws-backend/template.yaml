@@ -1,0 +1,1307 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Zombie Slayer - AWS Serverless Backend (Cognito + Google OAuth + API Gateway + Lambda + DynamoDB + S3 + CloudFront + EventBridge + SQS/Firehose/Athena + CloudWatch/SNS/Budgets)
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Parameters:
+  GoogleClientId:
+    Type: String
+    Default: ""
+    Description: Google OAuth 2.0 Client ID (optional; leave empty until configured)
+  GoogleClientSecret:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Google OAuth 2.0 Client Secret (optional; leave empty until configured)
+  CognitoDomainPrefix:
+    Type: String
+    Default: "zombie-slayer-auth"
+    Description: Prefix for Cognito Hosted UI domain (account ID will be appended for uniqueness)
+  EnableWaf:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: Enable AWS WAFv2 protecting Cognito User Pool (extra AWS cost outside Free Tier)
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: Email address subscribed to SNS alarms and AWS Budget alerts (optional)
+  MonthlyBudgetLimitUsd:
+    Type: Number
+    Default: 5
+    Description: Monthly AWS Budget threshold in USD
+
+Conditions:
+  HasGoogleOAuth: !And
+    - !Not [!Equals [!Ref GoogleClientId, ""]]
+    - !Not [!Equals [!Ref GoogleClientSecret, ""]]
+  IsWafEnabled: !Equals [!Ref EnableWaf, "true"]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
+
+Globals:
+  Function:
+    Runtime: nodejs20.x
+    Timeout: 10
+    MemorySize: 256
+
+Resources:
+  ZombieSlayerUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${AWS::StackName}-users"
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 6
+          RequireLowercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+          RequireUppercase: false
+      LambdaConfig:
+        PreSignUp: !GetAtt PreSignUpFunction.Arn
+
+  ZombieSlayerUserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Hosted UI domain required for Cognito OAuth 2.0 Authorization Code + PKCE Google sign-in
+    Properties:
+      Domain: !Sub "${CognitoDomainPrefix}-${AWS::AccountId}"
+      UserPoolId: !Ref ZombieSlayerUserPool
+      ManagedLoginVersion: 2
+
+  GoogleIdentityProvider:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Condition: HasGoogleOAuth
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Enables Google federated login via Cognito Hosted UI when OAuth credentials are supplied
+    Properties:
+      UserPoolId: !Ref ZombieSlayerUserPool
+      ProviderName: Google
+      ProviderType: Google
+      ProviderDetails:
+        client_id: !Ref GoogleClientId
+        client_secret: !Ref GoogleClientSecret
+        authorize_scopes: openid email profile
+      AttributeMapping:
+        email: email
+        name: name
+
+  ZombieSlayerAppClient:
+    Type: AWS::Cognito::UserPoolClient
+    DependsOn:
+      - ZombieSlayerUserPoolDomain
+    Properties:
+      ClientName: !Sub "${AWS::StackName}-unity-client"
+      UserPoolId: !Ref ZombieSlayerUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows:
+        - code
+      AllowedOAuthScopes:
+        - openid
+        - email
+        - profile
+      CallbackURLs:
+        - !Sub "https://${WebGLCDN.DomainName}/"
+        - http://localhost:8080/
+      LogoutURLs:
+        - !Sub "https://${WebGLCDN.DomainName}/"
+        - http://localhost:8080/
+      SupportedIdentityProviders: !If
+        - HasGoogleOAuth
+        - - COGNITO
+          - !Ref GoogleIdentityProvider
+        - - COGNITO
+      PreventUserExistenceErrors: LEGACY
+
+  ZombieSlayerWebACL:
+    Type: AWS::WAFv2::WebACL
+    Condition: IsWafEnabled
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Optional WAFv2 rate-limiting and managed rules for demoing DDoS/spam protection on Cognito
+        must: Disabled by default (EnableWaf=false) to stay within AWS Free Tier
+    Properties:
+      Name: !Sub "${AWS::StackName}-web-acl"
+      Scope: REGIONAL
+      DefaultAction:
+        Allow: {}
+      VisibilityConfig:
+        SampledRequestsEnabled: true
+        CloudWatchMetricsEnabled: true
+        MetricName: !Sub "${AWS::StackName}-waf"
+      Rules:
+        - Name: RateLimitPerIp
+          Priority: 1
+          Action:
+            Block: {}
+          Statement:
+            RateBasedStatement:
+              Limit: 500
+              AggregateKeyType: IP
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: RateLimitPerIp
+        - Name: AWSManagedRulesCommonRuleSet
+          Priority: 2
+          OverrideAction:
+            None: {}
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: AWSManagedRulesCommonRuleSet
+
+  CognitoWebACLAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Condition: IsWafEnabled
+    Properties:
+      ResourceArn: !GetAtt ZombieSlayerUserPool.Arn
+      WebACLArn: !GetAtt ZombieSlayerWebACL.Arn
+
+  PreSignUpFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/preSignup.handler
+      Description: Auto-confirm and auto-verify email for native Zombie Slayer sign-ups
+
+  PreSignUpPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref PreSignUpFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt ZombieSlayerUserPool.Arn
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+
+  UsernamesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: usernameLower
+          AttributeType: S
+      KeySchema:
+        - AttributeName: usernameLower
+          KeyType: HASH
+
+  MatchSessionsTable:
+    Type: AWS::DynamoDB::Table
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Stores active match sessions with 1-hour TTL for server-side anti-cheat reward verification
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: matchId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: matchId
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  LeaderboardTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+        - AttributeName: boardKey
+          AttributeType: S
+        - AttributeName: score
+          AttributeType: N
+        - AttributeName: weeklyKey
+          AttributeType: S
+        - AttributeName: weeklyScore
+          AttributeType: N
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: GlobalScoreIndex
+          KeySchema:
+            - AttributeName: boardKey
+              KeyType: HASH
+            - AttributeName: score
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: WeeklyScoreIndex
+          KeySchema:
+            - AttributeName: weeklyKey
+              KeyType: HASH
+            - AttributeName: weeklyScore
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  QuestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: userId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: userId
+          KeyType: HASH
+
+  RemoteConfigBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  RemoteConfigOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-rc-oac"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  RemoteConfigCDN:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "${AWS::StackName} Remote Config CDN"
+        Origins:
+          - Id: RemoteConfigS3Origin
+            DomainName: !GetAtt RemoteConfigBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt RemoteConfigOAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: RemoteConfigS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD, OPTIONS]
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: 5cc3b908-e619-4b99-88e5-2cf7f45965bd
+
+  RemoteConfigBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref RemoteConfigBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontReadRemoteConfig
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${RemoteConfigBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${RemoteConfigCDN}"
+
+  WebGLBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  WebGLOAC:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-webgl-oac"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  WebGLCDN:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub "${AWS::StackName} WebGL Hosting CDN"
+        DefaultRootObject: index.html
+        Origins:
+          - Id: WebGLS3Origin
+            DomainName: !GetAtt WebGLBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt WebGLOAC.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: WebGLS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD, OPTIONS]
+          CachedMethods: [GET, HEAD, OPTIONS]
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: 5cc3b908-e619-4b99-88e5-2cf7f45965bd
+
+  WebGLBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref WebGLBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudFrontReadWebGL
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub "${WebGLBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:aws:cloudfront::${AWS::AccountId}:distribution/${WebGLCDN}"
+
+  ZombieSlayerHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Serverless HTTP API protected by JWT Cognito authorizer and default throttling limits
+    Properties:
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 40
+        ThrottlingRateLimit: 20
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - OPTIONS
+      Auth:
+        Authorizers:
+          CognitoAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${ZombieSlayerUserPool}"
+              audience:
+                - !Ref ZombieSlayerAppClient
+
+  AuthFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/auth.handler
+      Environment:
+        Variables:
+          USER_POOL_CLIENT_ID: !Ref ZombieSlayerAppClient
+          COGNITO_DOMAIN: !Sub "${ZombieSlayerUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com"
+          WEBGL_REDIRECT_URI: !Sub "https://${WebGLCDN.DomainName}/"
+          GOOGLE_OAUTH_ENABLED: !If [HasGoogleOAuth, "true", "false"]
+      Events:
+        Register:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /auth/register
+            Method: POST
+        Login:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /auth/login
+            Method: POST
+        Refresh:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /auth/refresh
+            Method: POST
+        ForgotPassword:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /auth/forgot-password
+            Method: POST
+        ConfirmForgotPassword:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /auth/confirm-forgot-password
+            Method: POST
+        OAuthConfig:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /auth/oauth-config
+            Method: GET
+        GoogleExchange:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /auth/google/exchange
+            Method: POST
+
+  ProfileFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Direct gold/level client mutations removed in favor of server-verified MatchFunction
+    Properties:
+      CodeUri: .
+      Handler: src/profile.handler
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref UsersTable
+          USERNAMES_TABLE: !Ref UsernamesTable
+          ATTACK_PER_POINT: "5"
+          HP_PER_POINT: "20"
+          DEFEND_PER_POINT: "2"
+          GOLD_PER_POINT: "20"
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsernamesTable
+      Events:
+        GetProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /profile
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        CreateProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /profile
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        UpgradeProfile:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /profile/upgrade
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  MatchFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Issues matchId sessions and verifies elapsed duration before awarding gold or unlocking levels
+    Properties:
+      CodeUri: .
+      Handler: src/match.handler
+      Environment:
+        Variables:
+          MATCH_SESSIONS_TABLE: !Ref MatchSessionsTable
+          USERS_TABLE: !Ref UsersTable
+          REMOTE_CONFIG_BUCKET: !Ref RemoteConfigBucket
+          REMOTE_CONFIG_KEY: game-config.json
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref MatchSessionsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - S3ReadPolicy:
+            BucketName: !Ref RemoteConfigBucket
+      Events:
+        StartMatch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /match/start
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        FinishMatch:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /match/finish
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  LeaderboardFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/leaderboard.handler
+      Environment:
+        Variables:
+          LEADERBOARD_TABLE: !Ref LeaderboardTable
+          USERS_TABLE: !Ref UsersTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref LeaderboardTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        SubmitScore:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /leaderboard/submit
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        GetLeaderboard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /leaderboard
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ShopFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/shop.handler
+      Environment:
+        Variables:
+          USERS_TABLE: !Ref UsersTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        GetCatalog:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /shop/catalog
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        BuyCharacter:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /shop/buy-character
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        SelectCharacter:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /shop/select-character
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        UpgradeWeapon:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /shop/upgrade-weapon
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  QuestsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/quests.handler
+      Environment:
+        Variables:
+          QUESTS_TABLE: !Ref QuestsTable
+          USERS_TABLE: !Ref UsersTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref QuestsTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        GetQuests:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /quests
+            Method: GET
+            Auth:
+              Authorizer: CognitoAuthorizer
+        CheckIn:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /quests/checkin
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        Progress:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /quests/progress
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+        ClaimQuest:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /quests/claim
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  ConfigFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/config.handler
+      Environment:
+        Variables:
+          REMOTE_CONFIG_BUCKET: !Ref RemoteConfigBucket
+          REMOTE_CONFIG_KEY: game-config.json
+      Policies:
+        - S3ReadPolicy:
+            BucketName: !Ref RemoteConfigBucket
+      Events:
+        GetConfig:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /config
+            Method: GET
+
+  SchedulerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/scheduler.handler
+      Environment:
+        Variables:
+          LEADERBOARD_TABLE: !Ref LeaderboardTable
+          USERS_TABLE: !Ref UsersTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref LeaderboardTable
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+      Events:
+        DailyQuestReset:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 17 * * ? *)
+            Description: Daily quest cycle reset at 00:00 UTC+7
+            Input: '{"task":"daily_reset"}'
+        WeeklyLeaderboardReward:
+          Type: ScheduleV2
+          Properties:
+            ScheduleExpression: cron(0 17 ? * SUN *)
+            Description: Weekly leaderboard Top 3 gold reward at Monday 00:00 UTC+7
+            Input: '{"task":"weekly_reward"}'
+
+  # ──── Feature 8: Game Analytics (SQS -> Lambda -> Firehose -> S3 -> Glue -> Athena) ────
+
+  AnalyticsDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  AnalyticsQueue:
+    Type: AWS::SQS::Queue
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Decouples gameplay telemetry ingestion from Firehose batching with DLQ retry protection
+    Properties:
+      VisibilityTimeout: 60
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt AnalyticsDLQ.Arn
+        maxReceiveCount: 3
+
+  AnalyticsDataBucket:
+    Type: AWS::S3::Bucket
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Private encrypted analytics data lake queried by Amazon Athena
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireOldEvents
+            Status: Enabled
+            ExpirationInDays: 90
+
+  AnalyticsDataBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref AnalyticsDataBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource:
+              - !GetAtt AnalyticsDataBucket.Arn
+              - !Sub "${AnalyticsDataBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  FirehoseDeliveryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: firehose.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: FirehoseS3WritePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:AbortMultipartUpload
+                  - s3:GetBucketLocation
+                  - s3:GetObject
+                  - s3:ListBucket
+                  - s3:ListBucketMultipartUploads
+                  - s3:PutObject
+                Resource:
+                  - !GetAtt AnalyticsDataBucket.Arn
+                  - !Sub "${AnalyticsDataBucket.Arn}/*"
+
+  AnalyticsDeliveryStream:
+    Type: AWS::KinesisFirehose::DeliveryStream
+    Properties:
+      DeliveryStreamType: DirectPut
+      ExtendedS3DestinationConfiguration:
+        BucketARN: !GetAtt AnalyticsDataBucket.Arn
+        RoleARN: !GetAtt FirehoseDeliveryRole.Arn
+        Prefix: "events/dt=!{timestamp:yyyy-MM-dd}/"
+        ErrorOutputPrefix: "errors/!{firehose:error-output-type}/dt=!{timestamp:yyyy-MM-dd}/"
+        BufferingHints:
+          IntervalInSeconds: 60
+          SizeInMBs: 1
+        CompressionFormat: UNCOMPRESSED
+
+  AnalyticsIngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/analytics.ingestHandler
+      Environment:
+        Variables:
+          ANALYTICS_QUEUE_URL: !Ref AnalyticsQueue
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt AnalyticsQueue.QueueName
+      Events:
+        IngestEvent:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref ZombieSlayerHttpApi
+            Path: /analytics/event
+            Method: POST
+            Auth:
+              Authorizer: CognitoAuthorizer
+
+  AnalyticsProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: src/analytics.processHandler
+      Timeout: 30
+      Environment:
+        Variables:
+          ANALYTICS_FIREHOSE_NAME: !Ref AnalyticsDeliveryStream
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - firehose:PutRecord
+                - firehose:PutRecordBatch
+              Resource: !GetAtt AnalyticsDeliveryStream.Arn
+      Events:
+        AnalyticsSQSEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt AnalyticsQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
+  AnalyticsGlueDatabase:
+    Type: AWS::Glue::Database
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseInput:
+        Name: zombie_slayer_analytics
+        Description: Gameplay telemetry database for Zombie Slayer Athena queries
+
+  AnalyticsEventsTable:
+    Type: AWS::Glue::Table
+    Properties:
+      CatalogId: !Ref AWS::AccountId
+      DatabaseName: !Ref AnalyticsGlueDatabase
+      TableInput:
+        Name: game_events
+        TableType: EXTERNAL_TABLE
+        Parameters:
+          classification: json
+        StorageDescriptor:
+          Location: !Sub "s3://${AnalyticsDataBucket}/events/"
+          InputFormat: org.apache.hadoop.mapred.TextInputFormat
+          OutputFormat: org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat
+          SerdeInfo:
+            SerializationLibrary: org.openx.data.jsonserde.JsonSerDe
+            Parameters:
+              ignore.malformed.json: "true"
+          Columns:
+            - { Name: event_id, Type: string }
+            - { Name: event_time, Type: string }
+            - { Name: dt, Type: string }
+            - { Name: user_id, Type: string }
+            - { Name: event_type, Type: string }
+            - { Name: level, Type: int }
+            - { Name: wave, Type: int }
+            - { Name: survival_seconds, Type: int }
+            - { Name: zombies_killed, Type: int }
+            - { Name: card_name, Type: string }
+            - { Name: card_level, Type: int }
+            - { Name: is_buff, Type: boolean }
+            - { Name: weapon_name, Type: string }
+            - { Name: is_win, Type: boolean }
+            - { Name: match_id, Type: string }
+            - { Name: client_version, Type: string }
+
+  AnalyticsAthenaWorkGroup:
+    Type: AWS::Athena::WorkGroup
+    Properties:
+      Name: !Sub "${AWS::StackName}-analytics"
+      WorkGroupConfiguration:
+        EnforceWorkGroupConfiguration: true
+        ResultConfiguration:
+          OutputLocation: !Sub "s3://${AnalyticsDataBucket}/athena-results/"
+
+  QueryLevelDifficulty:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Database: !Ref AnalyticsGlueDatabase
+      WorkGroup: !Ref AnalyticsAthenaWorkGroup
+      Name: LevelDifficultyAndWinRate
+      Description: Win rate, death count, and average death wave per level
+      QueryString: |
+        SELECT level,
+               COUNT_IF(event_type = 'LevelStart') AS starts,
+               COUNT_IF(event_type = 'LevelComplete') AS wins,
+               COUNT_IF(event_type = 'DieAtWave') AS deaths,
+               ROUND(100.0 * COUNT_IF(event_type = 'LevelComplete') / NULLIF(COUNT_IF(event_type = 'LevelStart'), 0), 2) AS win_rate_pct,
+               ROUND(AVG(CASE WHEN event_type = 'DieAtWave' THEN wave END), 2) AS avg_death_wave
+        FROM game_events
+        GROUP BY level
+        ORDER BY level;
+
+  QueryMostPickedCards:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Database: !Ref AnalyticsGlueDatabase
+      WorkGroup: !Ref AnalyticsAthenaWorkGroup
+      Name: MostPickedSkillAndBuffCards
+      Description: Most frequently selected skill and buff cards
+      QueryString: |
+        SELECT card_name,
+               is_buff,
+               COUNT(*) AS pick_count
+        FROM game_events
+        WHERE event_type = 'CardSelected' AND card_name <> ''
+        GROUP BY card_name, is_buff
+        ORDER BY pick_count DESC;
+
+  QueryMostUsedWeapons:
+    Type: AWS::Athena::NamedQuery
+    Properties:
+      Database: !Ref AnalyticsGlueDatabase
+      WorkGroup: !Ref AnalyticsAthenaWorkGroup
+      Name: MostUsedWeapons
+      Description: Weapon equip/usage counts across all matches
+      QueryString: |
+        SELECT weapon_name,
+               COUNT(*) AS equip_count
+        FROM game_events
+        WHERE event_type = 'WeaponUsed' AND weapon_name <> ''
+        GROUP BY weapon_name
+        ORDER BY equip_count DESC;
+
+  # ──── Feature 9: Observability (CloudWatch Dashboard + Alarms + SNS + AWS Budgets) ────
+
+  AlertSnsTopic:
+    Type: AWS::SNS::Topic
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Receives operational CloudWatch Alarms and AWS Budgets notifications
+    Properties:
+      DisplayName: "Zombie Slayer Ops Alerts"
+
+  AlertSnsTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics:
+        - !Ref AlertSnsTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudWatchPublish
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlertSnsTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+          - Sid: AllowBudgetsPublish
+            Effect: Allow
+            Principal:
+              Service: budgets.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref AlertSnsTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  AlertEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlertSnsTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: API Gateway 5xx errors >= 5 within 5 minutes
+      Namespace: AWS/ApiGateway
+      MetricName: 5xx
+      Dimensions:
+        - Name: ApiId
+          Value: !Ref ZombieSlayerHttpApi
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertSnsTopic
+
+  AuthFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: AuthFunction errors >= 3 within 5 minutes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AuthFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertSnsTopic
+
+  AuthFunctionDurationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: AuthFunction average duration > 3000ms
+      Namespace: AWS/Lambda
+      MetricName: Duration
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref AuthFunction
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 3000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertSnsTopic
+
+  ProfileFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: ProfileFunction errors >= 3 within 5 minutes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref ProfileFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertSnsTopic
+
+  MatchFunctionErrorsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: MatchFunction errors >= 3 within 5 minutes
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref MatchFunction
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertSnsTopic
+
+  AnalyticsDlqAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Failed analytics events detected in DLQ
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions:
+        - Name: QueueName
+          Value: !GetAtt AnalyticsDLQ.QueueName
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions:
+        - !Ref AlertSnsTopic
+
+  OpsDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: ZombieSlayer-Ops-Dashboard
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Gateway Requests & Errors",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "metrics": [
+                  [ "AWS/ApiGateway", "Count", "ApiId", "${ZombieSlayerHttpApi}" ],
+                  [ ".", "4xx", ".", "." ],
+                  [ ".", "5xx", ".", "." ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 0, "width": 12, "height": 6,
+              "properties": {
+                "title": "API Gateway Latency (ms)",
+                "region": "${AWS::Region}",
+                "stat": "Average",
+                "period": 300,
+                "metrics": [
+                  [ "AWS/ApiGateway", "Latency", "ApiId", "${ZombieSlayerHttpApi}" ],
+                  [ ".", "IntegrationLatency", ".", "." ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda Errors (Core APIs)",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "metrics": [
+                  [ "AWS/Lambda", "Errors", "FunctionName", "${AuthFunction}" ],
+                  [ ".", "Errors", ".", "${ProfileFunction}" ],
+                  [ ".", "Errors", ".", "${MatchFunction}" ],
+                  [ ".", "Errors", ".", "${AnalyticsIngestFunction}" ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 6, "width": 12, "height": 6,
+              "properties": {
+                "title": "Lambda Duration Avg (ms)",
+                "region": "${AWS::Region}",
+                "stat": "Average",
+                "period": 300,
+                "metrics": [
+                  [ "AWS/Lambda", "Duration", "FunctionName", "${AuthFunction}" ],
+                  [ ".", "Duration", ".", "${ProfileFunction}" ],
+                  [ ".", "Duration", ".", "${MatchFunction}" ],
+                  [ ".", "Duration", ".", "${AnalyticsIngestFunction}" ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "DynamoDB Consumed Capacity (Units)",
+                "region": "${AWS::Region}",
+                "stat": "Sum",
+                "period": 300,
+                "metrics": [
+                  [ "AWS/DynamoDB", "ConsumedReadCapacityUnits", "TableName", "${UsersTable}" ],
+                  [ ".", "ConsumedWriteCapacityUnits", ".", "${UsersTable}" ],
+                  [ ".", "ConsumedWriteCapacityUnits", ".", "${MatchSessionsTable}" ]
+                ]
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 12, "width": 12, "height": 6,
+              "properties": {
+                "title": "Analytics SQS Queue & DLQ",
+                "region": "${AWS::Region}",
+                "stat": "Maximum",
+                "period": 300,
+                "metrics": [
+                  [ "AWS/SQS", "ApproximateNumberOfMessagesVisible", "QueueName", "${AnalyticsQueue.QueueName}" ],
+                  [ ".", "ApproximateNumberOfMessagesVisible", ".", "${AnalyticsDLQ.QueueName}" ]
+                ]
+              }
+            }
+          ]
+        }
+
+  MonthlyFreeTierBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub "${AWS::StackName}-monthly-budget"
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetLimitUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: SNS
+              Address: !Ref AlertSnsTopic
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: SNS
+              Address: !Ref AlertSnsTopic
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL for Unity AwsAuthManager / AwsConfig
+    Value: !Sub "https://${ZombieSlayerHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  UserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref ZombieSlayerUserPool
+  UserPoolClientId:
+    Description: Cognito App Client ID
+    Value: !Ref ZombieSlayerAppClient
+  CognitoHostedUiDomain:
+    Description: Cognito Hosted UI Domain for Google OAuth 2.0
+    Value: !Sub "${ZombieSlayerUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com"
+  GoogleOAuthRedirectUri:
+    Description: Authorized redirect URI to add in Google Cloud Console
+    Value: !Sub "https://${ZombieSlayerUserPoolDomain}.auth.${AWS::Region}.amazoncognito.com/oauth2/idpresponse"
+  AwsRegion:
+    Description: Deployed AWS Region
+    Value: !Ref AWS::Region
+  RemoteConfigBucketName:
+    Description: S3 Bucket storing game-config.json
+    Value: !Ref RemoteConfigBucket
+  RemoteConfigUrl:
+    Description: CloudFront URL for game-config.json
+    Value: !Sub "https://${RemoteConfigCDN.DomainName}/game-config.json"
+  RemoteConfigDistributionId:
+    Description: CloudFront Distribution ID for Remote Config
+    Value: !Ref RemoteConfigCDN
+  WebGLBucketName:
+    Description: S3 Bucket hosting Unity WebGL build
+    Value: !Ref WebGLBucket
+  WebGLGameUrl:
+    Description: CloudFront URL to play Zombie Slayer WebGL build
+    Value: !Sub "https://${WebGLCDN.DomainName}"
+  WebGLDistributionId:
+    Description: CloudFront Distribution ID for WebGL
+    Value: !Ref WebGLCDN
+  AnalyticsBucketName:
+    Description: S3 Bucket storing Game Analytics NDJSON events
+    Value: !Ref AnalyticsDataBucket
+  AthenaWorkGroupName:
+    Description: Amazon Athena WorkGroup for Game Analytics queries
+    Value: !Ref AnalyticsAthenaWorkGroup
+  AlertSnsTopicArn:
+    Description: SNS Topic ARN receiving CloudWatch Alarms and Budget alerts
+    Value: !Ref AlertSnsTopic
+  OpsDashboardName:
+    Description: CloudWatch Dashboard name
+    Value: !Ref OpsDashboard

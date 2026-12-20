@@ -4,6 +4,7 @@ using System.Collections.Generic;
 public class InfiniteObstacleSpawner : MonoBehaviour
 {
     [Header("Obstacle Settings")]
+    [SerializeField] private bool spawningEnabled = false;
     [Tooltip("Danh sách các Prefab vật cản (vd: Hòn đá, Bức tường, Thùng phuy...)")]
     [SerializeField] private GameObject[] obstaclePrefabs;
     
@@ -36,6 +37,7 @@ public class InfiniteObstacleSpawner : MonoBehaviour
 
     private void Start()
     {
+        if (!spawningEnabled) return;
         if (Camera.main != null)
         {
             cam = Camera.main.transform;
@@ -48,6 +50,7 @@ public class InfiniteObstacleSpawner : MonoBehaviour
 
     private void Update()
     {
+        if (!spawningEnabled) return;
         if (cam == null || obstaclePrefabs == null || obstaclePrefabs.Length == 0) return;
 
         // 1. Quét và dọn dẹp các vật cản đã đi quá xa Camera (tức là người chơi đã bỏ lại chúng phía sau)

@@ -92,6 +92,25 @@ public abstract class Enemy : Character
     protected override void Awake()
     {
         base.Awake();
+        if (maxHp <= 0f && hp > 0f)
+            maxHp = hp;
+        else if (hp <= 0f && maxHp > 0f)
+            hp = maxHp;
+
+        if (RemoteConfigManager.Instance != null && RemoteConfigManager.Instance.Config != null)
+        {
+            float hpMult = RemoteConfigManager.Instance.Config.enemyHpMultiplier;
+            float dmgMult = RemoteConfigManager.Instance.Config.enemyDamageMultiplier;
+            if (hpMult > 0f)
+            {
+                maxHp *= hpMult;
+                hp = maxHp;
+            }
+            if (dmgMult > 0f)
+            {
+                attack *= dmgMult;
+            }
+        }
         Spawn();
         spriteRenderers = GetComponentsInChildren<SpriteRenderer>();
         mpb = new MaterialPropertyBlock();
@@ -117,7 +136,7 @@ public abstract class Enemy : Character
         // Nếu người chơi đã chết, Zombie đứng im
         if (targetSoldier != null && targetSoldier.hp <= 0)
         {
-            rb.velocity = Vector2.zero;
+            rb.linearVelocity = Vector2.zero;
             enemyAnimator?.UpdateState(false);
             return;
         }
@@ -234,13 +253,14 @@ public abstract class Enemy : Character
         if (hp <= 0 && !isDead)
         {
             isDead = true;
+            MatchTracker.RegisterZombieKill();
 
             // Hủy NGAY LẬP TỨC toàn bộ các Coroutine (đòn đánh thường, skill Húc, Nhảy, Gọi đệ...)
             // đang trong quá trình wind-up (chờ) để tránh tình trạng chết rồi vẫn gây sát thương
             StopAllCoroutines();
 
             // Dừng vật lý ngay
-            rb.velocity        = Vector2.zero;
+            rb.linearVelocity        = Vector2.zero;
             rb.isKinematic     = true;
 
             // Tắt collider để đạn không trúng thêm
@@ -317,17 +337,17 @@ public abstract class Enemy : Character
     protected override void Move()
     {
         if (isDead) return;
-        if (isSpawning) { rb.velocity = Vector2.zero; return; }
+        if (isSpawning) { rb.linearVelocity = Vector2.zero; return; }
 
         DecayKnockback();
 
         if (IsKnockedBack)
         {
-            rb.velocity = knockbackVelocity;
+            rb.linearVelocity = knockbackVelocity;
             return;
         }
 
-        rb.velocity = Vector2.zero;
+        rb.linearVelocity = Vector2.zero;
 
         if (player == null) return;
 

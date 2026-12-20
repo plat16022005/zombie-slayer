@@ -27,7 +27,7 @@ public class LandmineSkill : MonoBehaviour
     {
         player = GameObject.FindGameObjectWithTag("Player")?.transform;
         timer = 0f;
-        UpdateStatsForLevel();
+        minesPerSpawn = Mathf.Max(2, minesPerSpawn);
     }
 
     void Update()
@@ -73,7 +73,7 @@ public class LandmineSkill : MonoBehaviour
 
     private void UpdateStatsForLevel()
     {
-        spawnCooldown -= 0.5f;
+        spawnCooldown = Mathf.Max(1.0f, spawnCooldown - 0.5f);
         minesPerSpawn += 1;
     }
 }

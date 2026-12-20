@@ -70,12 +70,21 @@ public class UAV : MonoBehaviour
             playerSoldier = pObj.GetComponent<Soldier>();
         }
 
-        fireTimer = fireInterval;
+        fireTimer = 0.4f;
     }
 
     void Update()
     {
-        if (player == null) return;
+        if (player == null)
+        {
+            GameObject pObj = GameObject.FindGameObjectWithTag("Player");
+            if (pObj != null)
+            {
+                player = pObj.transform;
+                playerSoldier = pObj.GetComponent<Soldier>();
+            }
+            if (player == null) return;
+        }
 
         // Tính vị trí cần bay tới (giữ khoảng cách offset cơ bản)
         Vector3 targetPos = player.position + offset;

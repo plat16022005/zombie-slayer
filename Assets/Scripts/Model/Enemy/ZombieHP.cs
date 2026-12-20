@@ -5,7 +5,8 @@ public class ZombieHP : Zombie
     protected override void Init()
     {
         state = StateCharacter.Idle;
-        hp = 200;
+        maxHp = 200;
+        hp = maxHp;
         attack = 15;
         speed = 6;
         defend = 0;
